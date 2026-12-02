@@ -1,0 +1,6 @@
+{
+  "name": "LimeCircle",
+  "description": "Private WhatsApp membership platform with Easypaisa verification, active-day countdowns, and real-time link updates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
