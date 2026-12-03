@@ -6,7 +6,8 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY package.json bun.lock ./
+# The npm lockfile pins the exact versions that were verified locally
+COPY package.json package-lock.json bun.lock ./
 RUN npm install --no-audit --no-fund
 
 COPY . .
@@ -16,8 +17,8 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV DATA_DIR=/data
 
-# Mount the platform volume at /data or the SQLite DB, VAPID keys and uploads are lost on restart
-VOLUME /data
+# Persistence is configured on the platform, not here: Railway rejects a Dockerfile
+# VOLUME, so attach its volume at /data and the SQLite DB, VAPID keys and uploads survive restarts.
 EXPOSE 3000
 
 CMD ["node", "server.ts"]
