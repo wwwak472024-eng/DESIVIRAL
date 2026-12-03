@@ -5,6 +5,7 @@ const require = createRequire(import.meta.url);
 const webpush = require('web-push') as typeof import('web-push');
 import {
   MS_PER_DAY,
+  resumeGraceLapsedTx,
   syncExpiredMemberships,
 } from './countdown.ts';
 import {
@@ -142,10 +143,15 @@ export async function sendNotificationToTokens(
 
 export async function notifyLinkUpdated(): Promise<void> {
   const group = getPremiumGroup();
-  await sendNotificationToTokens('ALL_ACTIVE', {
-    title: `${group.name} — Link Updated`,
-    body: 'Your WhatsApp group link has been updated. Tap to join.',
-    url: group.inviteLink,
+  const approved = db
+    .prepare("SELECT token FROM memberships WHERE paymentStatus = 'approved'")
+    .all() as { token: string }[];
+  if (approved.length === 0) return;
+
+  await sendNotificationToTokens(approved.map((m) => m.token), {
+    title: `${group.name} — New Group Link`,
+    body: 'Open the new link within 48 hours to keep your countdown frozen. After that the clock resumes automatically.',
+    url: '/',
     tag: 'link-updated',
     type: 'link_updated',
   });
@@ -206,9 +212,21 @@ export function startBackgroundScheduler(): void {
       await sendNotificationToTokens([member.token], {
         title: 'Membership Expiring Soon',
         body: `Your premium WhatsApp pass expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'}. Renew anytime to keep access.`,
-        url: `/?token=${member.token}`,
+        url: '/',
         tag: 'expiry-warning',
         type: 'expiry_warning',
+      });
+    }
+    // 3. Close 48h join windows that ran out while the member ignored the new link
+    const lapsed = resumeGraceLapsedTx(now);
+    if (lapsed.affectedCount > 0) {
+      broadcastSseEvent('membership_updated', { reason: 'grace_lapsed' });
+      await sendNotificationToTokens(lapsed.affectedTokens, {
+        title: 'Join Window Closed — Countdown Resumed',
+        body: 'You did not open the new group link within 48 hours, so your remaining days are counting again.',
+        url: '/',
+        tag: 'grace-lapsed',
+        type: 'grace_lapsed',
       });
     }
   }, 30_000);

@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -24,15 +25,22 @@ import {
   Upload,
   Users,
   Video,
+  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
 import type {
+  AdminDepositChannel,
+  AdminGalleryItem,
   AdminMemberItem,
   AdminPremiumGroup,
+  AdminWalletStats,
   DemoGroup,
+  DepositView,
   DowntimeLog,
   NotificationEntry,
+  PlanKind,
+  PlanView,
   PostItem,
 } from '../types.ts';
 import { DeploymentGuideModal } from './DeploymentGuideModal.tsx';
@@ -41,7 +49,38 @@ interface AdminDashboardProps {
   onDataChanged: () => void;
 }
 
-type AdminTab = 'groups' | 'members' | 'content';
+type AdminTab = 'groups' | 'members' | 'wallet' | 'content';
+
+const EMPTY_PLAN: PlanDraft = {
+  id: null,
+  kind: 'access',
+  name: '',
+  days: '',
+  price: '',
+  link: '',
+  sizeGb: '',
+  fileCount: '',
+  description: '',
+  tag: '',
+  blurb: '',
+  active: true,
+};
+
+interface PlanDraft {
+  id: number | null;
+  kind: PlanKind;
+  name: string;
+  days: string;
+  price: string;
+  link: string;
+  /** Folder size shown to customers as "N GB". */
+  sizeGb: string;
+  fileCount: string;
+  description: string;
+  tag: string;
+  blurb: string;
+  active: boolean;
+}
 
 function formatDate(ms: number | null): string {
   if (!ms) return '—';
@@ -60,6 +99,12 @@ function formatDateTime(ms: number | null): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function toLocalInputValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function formatDuration(ms: number | null): string {
@@ -111,6 +156,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     inviteLink: '',
   });
 
+  // Wallet / plans / deposits
+  const [plans, setPlans] = useState<PlanView[]>([]);
+  const [deposits, setDeposits] = useState<DepositView[]>([]);
+  const [channels, setChannels] = useState<AdminDepositChannel[]>([]);
+  const [currency, setCurrency] = useState('Rs');
+  const [walletStats, setWalletStats] = useState<AdminWalletStats>({
+    totalHeldPkr: 0,
+    pendingDeposits: 0,
+    bankedDays: 0,
+    inGrace: 0,
+  });
+  const [depositAmounts, setDepositAmounts] = useState<Record<string, string>>({});
+  const [planDraft, setPlanDraft] = useState<PlanDraft>(EMPTY_PLAN);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [channelDraft, setChannelDraft] = useState<AdminDepositChannel[]>([]);
+  const [currencyDraft, setCurrencyDraft] = useState('Rs');
+  const [channelBusy, setChannelBusy] = useState(false);
+
   const [members, setMembers] = useState<AdminMemberItem[]>([]);
   const [downtimeLogs, setDowntimeLogs] = useState<DowntimeLog[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
@@ -119,6 +182,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
 
   // Group resume modal / quick replacement link
   const [resumeLinkInput, setResumeLinkInput] = useState('');
+  const [savedPremiumLink, setSavedPremiumLink] = useState('');
+  const [downtimeChoice, setDowntimeChoice] = useState<'unset' | 'credit' | 'none'>('unset');
+  const [downtimeSinceInput, setDowntimeSinceInput] = useState('');
   const [savingGroups, setSavingGroups] = useState(false);
   const [togglingPause, setTogglingPause] = useState(false);
   const [fetchingWaTarget, setFetchingWaTarget] = useState<'premium' | 'demo' | 'resume' | null>(null);
@@ -147,6 +213,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
   const [postMediaUrl, setPostMediaUrl] = useState('');
   const [postSchedule, setPostSchedule] = useState('');
   const [savingPost, setSavingPost] = useState(false);
+
+  // Gallery composer — portfolio images shown on the customer Gallery tab
+  const [gallery, setGallery] = useState<AdminGalleryItem[]>([]);
+  const [editingGalleryId, setEditingGalleryId] = useState<number | null>(null);
+  const [galleryTitle, setGalleryTitle] = useState('');
+  const [galleryCaption, setGalleryCaption] = useState('');
+  const [galleryFile, setGalleryFile] = useState<File | null>(null);
+  const [galleryBusy, setGalleryBusy] = useState(false);
+  const [galleryPreview, setGalleryPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!galleryFile) {
+      setGalleryPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(galleryFile);
+    setGalleryPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [galleryFile]);
 
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -180,13 +265,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       }
       const data = await res.json();
       setPremiumForm(data.premiumGroup);
+      setSavedPremiumLink(data.premiumGroup.inviteLink);
+      setDowntimeChoice('unset');
       setResumeLinkInput(data.premiumGroup.inviteLink);
       setDemoForm(data.demoGroup);
       setMembers(data.members);
       setDowntimeLogs(data.downtimeLogs);
       setPosts(data.posts);
+      if (Array.isArray(data.gallery)) setGallery(data.gallery as AdminGalleryItem[]);
       setNotifications(data.notifications);
       setPushSubscribersCount(data.pushSubscribersCount);
+      if (Array.isArray(data.plans)) setPlans(data.plans as PlanView[]);
+      if (Array.isArray(data.deposits)) setDeposits(data.deposits as DepositView[]);
+      if (Array.isArray(data.channels)) {
+        setChannels(data.channels as AdminDepositChannel[]);
+        setChannelDraft(data.channels as AdminDepositChannel[]);
+      }
+      if (typeof data.currency === 'string') {
+        setCurrency(data.currency);
+        setCurrencyDraft(data.currency);
+      }
+      if (data.wallet) setWalletStats(data.wallet as AdminWalletStats);
     } catch {
       showNotice('err', 'Failed to refresh admin data.');
     } finally {
@@ -198,6 +297,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     if (adminToken) {
       void fetchDashboard(adminToken);
     }
+  }, [adminToken, fetchDashboard]);
+
+  // Live refresh when a customer submits a deposit or another admin edits a plan
+  useEffect(() => {
+    if (!adminToken) return;
+    const es = new EventSource('/api/events');
+    const refresh = () => void fetchDashboard(adminToken);
+    const names = ['deposit_submitted', 'plans_updated', 'admin_members_updated'];
+    for (const name of names) es.addEventListener(name, refresh);
+    return () => {
+      for (const name of names) es.removeEventListener(name, refresh);
+      es.close();
+    };
   }, [adminToken, fetchDashboard]);
 
   // Securely fetch payment screenshot with Bearer header into Blob URL for lightbox
@@ -344,9 +456,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     }
   };
 
+  const premiumLinkEdited =
+    premiumForm.inviteLink.trim().length > 0 &&
+    premiumForm.inviteLink.trim() !== savedPremiumLink.trim();
+  const linkWillResumePaused = premiumLinkEdited && premiumForm.isDown;
+  const needsDowntimeChoice = premiumLinkEdited && !premiumForm.isDown && downtimeChoice === 'unset';
+
   const handleSaveGroups = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
+    if (needsDowntimeChoice) {
+      showNotice('err', 'Tell me whether the previous link was down before saving the new one.');
+      return;
+    }
+
+    let downtimeSince: number | null = null;
+    if (premiumLinkEdited && !premiumForm.isDown && downtimeChoice === 'credit') {
+      const parsed = Date.parse(downtimeSinceInput);
+      if (!Number.isFinite(parsed) || parsed >= Date.now()) {
+        showNotice('err', 'Enter the date and time the previous link stopped working.');
+        return;
+      }
+      downtimeSince = parsed;
+    }
+
     setSavingGroups(true);
     try {
       const res = await fetch('/api/admin/groups', {
@@ -355,19 +488,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ premiumGroup: premiumForm, demoGroup: demoForm }),
+        body: JSON.stringify({
+          premiumGroup: premiumForm,
+          demoGroup: demoForm,
+          downtimeSince,
+          confirmNoDowntime: premiumLinkEdited && !premiumForm.isDown && downtimeChoice === 'none',
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Save failed.');
       setPremiumForm(data.premiumGroup);
+      setSavedPremiumLink(data.premiumGroup.inviteLink);
+      setResumeLinkInput(data.premiumGroup.inviteLink);
       setDemoForm(data.demoGroup);
+      setDowntimeChoice('unset');
       onDataChanged();
-      showNotice(
-        'ok',
-        data.linkChanged
-          ? 'Groups saved and push alerts sent for updated WhatsApp link.'
-          : 'Group settings updated.'
-      );
+
+      if (!data.linkChanged) {
+        showNotice('ok', 'Group settings updated.');
+      } else {
+        const parts = [
+          data.graceCount
+            ? `Frozen ${data.graceCount} member(s) for ${data.graceHours}h until they open the new link`
+            : 'New link pushed to all members.',
+        ];
+        if (data.resumedCount) parts.push(`downtime closed for ${data.resumedCount} member(s)`);
+        if (data.creditedCount) {
+          parts.push(`${data.creditedDays} day(s) added back for ${data.creditedCount} member(s)`);
+        }
+        if (data.downtimeUncounted) parts.push('no downtime recorded — members may have lost days');
+        showNotice(data.downtimeUncounted ? 'err' : 'ok', parts.join(' · '));
+        void fetchDashboard(adminToken);
+      }
     } catch (err: unknown) {
       showNotice('err', err instanceof Error ? err.message : 'Save failed.');
     } finally {
@@ -416,6 +568,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Resume failed.');
+      if (data.premiumGroup?.inviteLink) {
+        setPremiumForm((prev) => ({ ...prev, ...data.premiumGroup }));
+        setSavedPremiumLink(data.premiumGroup.inviteLink);
+        setResumeLinkInput(data.premiumGroup.inviteLink);
+      }
       await fetchDashboard(adminToken);
       onDataChanged();
       showNotice('ok', `Group restored & countdown resumed for ${data.affectedCount} member(s).`);
@@ -449,6 +606,154 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     } catch (err: unknown) {
       showNotice('err', err instanceof Error ? err.message : 'Action failed.');
     }
+  };
+
+  const adminJson = async (
+    url: string,
+    method: 'POST' | 'PUT' | 'DELETE',
+    body?: Record<string, unknown>
+  ) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Action failed.');
+    return data;
+  };
+
+  const handleCreditDeposit = async (d: DepositView) => {
+    if (!adminToken) return;
+    const raw = depositAmounts[String(d.id)] ?? (d.amountPkr == null ? '' : String(d.amountPkr));
+    const amount = Math.round(Number(raw));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('err', 'Type the amount you actually received before crediting.');
+      return;
+    }
+    try {
+      const data = await adminJson(`/api/admin/deposits/${d.id}/credit`, 'POST', { amount });
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', `${data.creditedPkr} ${currency} added to the wallet (bonus included).`);
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not credit the deposit.');
+    }
+  };
+
+  const handleRejectDeposit = async (d: DepositView) => {
+    if (!adminToken) return;
+    const reason = window.prompt('Why is this deposit rejected? The member sees this message.', 'The transfer could not be verified.');
+    if (reason === null) return;
+    try {
+      await adminJson(`/api/admin/deposits/${d.id}/reject`, 'POST', { reason });
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', 'Deposit rejected and the member notified.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not reject the deposit.');
+    }
+  };
+
+  const editPlan = (p: PlanView) => {
+    setPlanDraft({
+      id: p.id,
+      kind: p.kind,
+      name: p.name,
+      days: p.valueDays ? String(p.valueDays) : '',
+      price: String(p.pricePkr),
+      link: p.link ?? '',
+      sizeGb: p.sizeGb ? String(p.sizeGb) : '',
+      fileCount: p.fileCount ? String(p.fileCount) : '',
+      description: p.description ?? '',
+      tag: p.tag ?? '',
+      blurb: p.blurb ?? '',
+      active: p.active,
+    });
+  };
+
+  const handleSavePlan = async () => {
+    if (!adminToken) return;
+    setPlanBusy(true);
+    const body: Record<string, unknown> = {
+      kind: planDraft.kind,
+      name: planDraft.name.trim(),
+      pricePkr: Number(planDraft.price) || 0,
+      tag: planDraft.tag.trim(),
+      blurb: planDraft.blurb.trim(),
+      active: planDraft.active,
+    };
+    if (planDraft.kind === 'access') body.valueDays = Number(planDraft.days) || 0;
+    else {
+      body.link = planDraft.link.trim();
+      body.sizeGb = Number(planDraft.sizeGb) || null;
+      body.fileCount = Number(planDraft.fileCount) || null;
+      body.description = planDraft.description.trim();
+    }
+    try {
+      if (planDraft.id === null) await adminJson('/api/admin/plans', 'POST', body);
+      else await adminJson(`/api/admin/plans/${planDraft.id}`, 'PUT', body);
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      setPlanDraft(EMPTY_PLAN);
+      showNotice('ok', planDraft.id === null ? 'Plan added.' : 'Plan updated.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not save the plan.');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const handleDeletePlan = async (p: PlanView) => {
+    if (!adminToken) return;
+    if (!window.confirm(`Remove "${p.name}"? Customers who already bought it keep access.`)) return;
+    try {
+      const data = await adminJson(`/api/admin/plans/${p.id}`, 'DELETE');
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', data.hidden ? 'Plan hidden — earlier buyers keep their unlock.' : 'Plan deleted.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not remove the plan.');
+    }
+  };
+
+  const handleSaveChannels = async () => {
+    if (!adminToken) return;
+    setChannelBusy(true);
+    try {
+      await adminJson('/api/admin/channels', 'PUT', { currency: currencyDraft, channels: channelDraft });
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', 'Deposit channels saved.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not save the channels.');
+    } finally {
+      setChannelBusy(false);
+    }
+  };
+
+  const patchChannel = (index: number, patch: Partial<AdminDepositChannel>) => {
+    setChannelDraft((prev) => prev.map((c, i) => (i === index ? { ...c, ...patch } : c)));
+  };
+
+  const handleResetPassword = async (m: AdminMemberItem) => {
+    const next = window.prompt(
+      `New password for ${m.customerName} (${m.accountPhone}). Tell them this password after saving.`,
+      ''
+    );
+    if (next === null) return;
+    if (next.trim().length < 6) {
+      showNotice('err', 'Password must be at least 6 characters.');
+      return;
+    }
+    await handleMemberAction(
+      `/api/admin/members/${m.id}/reset-password`,
+      { password: next.trim() },
+      `Password reset for ${m.customerName}. Share it with them on WhatsApp.`
+    );
   };
 
   const handleSendNotification = async (e: React.FormEvent) => {
@@ -536,6 +841,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     }
   };
 
+  const resetGalleryForm = () => {
+    setEditingGalleryId(null);
+    setGalleryTitle('');
+    setGalleryCaption('');
+    setGalleryFile(null);
+  };
+
+  const handleSaveGallery = async () => {
+    if (!adminToken) return;
+    if (!galleryTitle.trim()) {
+      showNotice('err', 'Give the image a title.');
+      return;
+    }
+    if (!editingGalleryId && !galleryFile) {
+      showNotice('err', 'Choose an image to upload.');
+      return;
+    }
+    setGalleryBusy(true);
+    try {
+      const form = new FormData();
+      form.append('title', galleryTitle.trim());
+      form.append('caption', galleryCaption.trim());
+      if (galleryFile) form.append('image', galleryFile);
+      const res = await fetch(editingGalleryId ? `/api/admin/gallery/${editingGalleryId}` : '/api/admin/gallery', {
+        method: editingGalleryId ? 'PUT' : 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not save the gallery image.');
+      resetGalleryForm();
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', editingGalleryId ? 'Gallery image updated.' : 'Gallery image added.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Gallery save failed.');
+    } finally {
+      setGalleryBusy(false);
+    }
+  };
+
+  const handleToggleGallery = async (item: AdminGalleryItem) => {
+    if (!adminToken) return;
+    const form = new FormData();
+    form.append('active', item.active ? '0' : '1');
+    const res = await fetch(`/api/admin/gallery/${item.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: form,
+    });
+    if (res.ok) {
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', item.active ? 'Hidden from customers.' : 'Visible again.');
+    }
+  };
+
+  const handleDeleteGallery = async (id: number) => {
+    if (!adminToken) return;
+    const res = await fetch(`/api/admin/gallery/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (res.ok) {
+      if (editingGalleryId === id) resetGalleryForm();
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', 'Gallery image deleted.');
+    }
+  };
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     return members.filter((m) => {
@@ -544,6 +920,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       return (
         m.customerName.toLowerCase().includes(q) ||
         m.whatsappNumber.toLowerCase().includes(q) ||
+        (m.accountPhone || '').toLowerCase().includes(q) ||
         m.token.toLowerCase().includes(q)
       );
     });
@@ -552,6 +929,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
   const counts = useMemo(() => {
     return {
       pending: members.filter((m) => m.membershipStatus === 'pending').length,
+      awaiting: members.filter((m) => m.membershipStatus === 'awaiting').length,
       active: members.filter((m) => m.membershipStatus === 'active').length,
       paused: members.filter((m) => m.membershipStatus === 'paused').length,
     };
@@ -651,6 +1029,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
           <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400 tabular-nums">
             <span>Pending: <strong className="text-white">{counts.pending}</strong></span>
             <span aria-hidden="true">·</span>
+            <span>Not joined: <strong className="text-sky-300">{counts.awaiting}</strong></span>
+            <span aria-hidden="true">·</span>
             <span>Active: <strong className="text-lime-400">{counts.active}</strong></span>
             <span aria-hidden="true">·</span>
             <span>Paused: <strong className="text-amber-300">{counts.paused}</strong></span>
@@ -696,7 +1076,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       {/* Workspace Layout: Sidebar on Desktop, Segmented Tabs on Mobile */}
       <div className="flex flex-col lg:flex-row gap-6">
         <aside className="lg:w-60 shrink-0">
-          <div className="grid grid-cols-3 lg:grid-cols-1 gap-1.5 rounded-2xl border border-white/[0.08] bg-[#14161A] p-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1.5 rounded-2xl border border-white/[0.08] bg-[#14161A] p-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('groups')}
@@ -719,7 +1099,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
               }`}
             >
               <Users className="h-4 w-4 shrink-0" />
-              <span className="truncate">Members ({counts.pending})</span>
+              <span className="truncate">Members ({members.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('wallet')}
+              className={`flex min-h-[44px] items-center justify-center lg:justify-start gap-2.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'wallet'
+                  ? 'bg-lime-400 text-zinc-950'
+                  : 'text-zinc-400 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Wallet className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                Wallet
+                {walletStats.pendingDeposits > 0 ? ` (${walletStats.pendingDeposits})` : ''}
+              </span>
             </button>
             <button
               type="button"
@@ -767,6 +1162,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                         ? `Paused since ${formatDateTime(premiumForm.pausedAt)}. Paste your new WhatsApp group invite link below to auto-fetch its logo & name, then restore access so paid members never lose days.`
                         : 'If your WhatsApp account gets banned or the group stops working, pause all countdowns immediately so unavailable days are never deducted from paid members.'}
                     </p>
+                    {premiumForm.isDown && premiumForm.pausedAt && Date.now() - premiumForm.pausedAt > 6 * 3_600_000 && (
+                      <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <p className="text-[11px] text-amber-100">
+                          Frozen for {formatDuration(Date.now() - premiumForm.pausedAt)} across {counts.paused} member(s)
+                          and their pass links are hidden. Restore a working link as soon as possible.
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {!premiumForm.isDown ? (
@@ -826,10 +1230,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                   <h2 className="font-display text-lg font-bold text-white">Group Settings & Easypaisa</h2>
                   <button
                     type="submit"
-                    disabled={savingGroups}
+                    disabled={savingGroups || needsDowntimeChoice}
                     className="min-h-[44px] rounded-xl bg-lime-400 px-5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-lime-300 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    {savingGroups ? 'Saving...' : 'Save All Changes'}
+                    {savingGroups ? 'Saving...' : needsDowntimeChoice ? 'Confirm Downtime' : 'Save All Changes'}
                   </button>
                 </div>
 
@@ -876,9 +1280,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                         </button>
                       </div>
                       <p className="mt-1 text-[11px] text-zinc-500">
-                        Paste a WhatsApp invite link to auto-fetch group name & logo. Saving a new link pushes alerts to active members.
+                        Paste a WhatsApp invite link to auto-fetch group name &amp; logo. Saving a new link freezes every
+                        paid member for 48 hours: their clock only restarts when they open it, or automatically when the
+                        window ends.
                       </p>
                     </div>
+                    {premiumLinkEdited && (
+                      <div
+                        className={`rounded-xl border p-4 ${
+                          linkWillResumePaused
+                            ? 'border-lime-400/40 bg-lime-400/[0.07]'
+                            : 'border-amber-400/40 bg-amber-400/[0.08]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle
+                            className={`mt-0.5 h-4 w-4 shrink-0 ${
+                              linkWillResumePaused ? 'text-lime-300' : 'text-amber-300'
+                            }`}
+                          />
+                          <div className="w-full space-y-2.5">
+                            <p className="text-xs font-bold text-white">
+                              {linkWillResumePaused
+                                ? 'Group is marked DOWN — saving closes the downtime and gives every member 48h to open the new link.'
+                                : 'You replaced the link while countdowns were still running.'}
+                            </p>
+                            {!linkWillResumePaused && (
+                              <>
+                                <p className="text-[11px] text-zinc-300">
+                                  Was the previous link broken before you replaced it? If yes, that dead period is added
+                                  back to each member so nobody loses days.
+                                </p>
+                                <div className="space-y-2">
+                                  <label className="flex cursor-pointer items-center gap-2 text-xs text-white">
+                                    <input
+                                      type="radio"
+                                      name="premium-downtime"
+                                      checked={downtimeChoice === 'credit'}
+                                      onChange={() => {
+                                        setDowntimeChoice('credit');
+                                        if (!downtimeSinceInput) {
+                                          setDowntimeSinceInput(toLocalInputValue(Date.now() - 2 * 3_600_000));
+                                        }
+                                      }}
+                                      className="accent-amber-400"
+                                    />
+                                    <span>Yes — credit the downtime</span>
+                                  </label>
+                                  {downtimeChoice === 'credit' && (
+                                    <div className="flex flex-wrap items-center gap-2 pl-6">
+                                      <input
+                                        type="datetime-local"
+                                        value={downtimeSinceInput}
+                                        onChange={(e) => setDowntimeSinceInput(e.target.value)}
+                                        className="min-h-[40px] rounded-lg border border-white/15 bg-[#0B0C0E] px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
+                                      />
+                                      <span className="text-[11px] text-zinc-500">when the old link died (your time)</span>
+                                    </div>
+                                  )}
+                                  <label className="flex cursor-pointer items-center gap-2 text-xs text-white">
+                                    <input
+                                      type="radio"
+                                      name="premium-downtime"
+                                      checked={downtimeChoice === 'none'}
+                                      onChange={() => setDowntimeChoice('none')}
+                                      className="accent-lime-400"
+                                    />
+                                    <span>No — the old link still worked (new invite from the same group)</span>
+                                  </label>
+                                </div>
+                                {needsDowntimeChoice && (
+                                  <p className="text-[11px] font-semibold text-amber-200">
+                                    Pick one of the two options to unlock Save.
+                                  </p>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs text-zinc-400">Group Logo / Image URL or Upload</label>
                       <div className="mt-1 flex items-center gap-2">
@@ -1088,13 +1569,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                     type="search"
                     value={memberSearch}
                     onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Search name, WhatsApp number, or token..."
+                    placeholder="Search name, phone, or account number..."
                     className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#0B0C0E] pl-10 pr-4 text-sm text-white placeholder:text-zinc-500 focus:border-lime-400 focus:outline-none"
                   />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#0B0C0E] p-1 border border-white/[0.06]">
-                  {(['all', 'pending', 'active', 'paused', 'expired', 'rejected'] as const).map((status) => (
+                  {(['all', 'pending', 'awaiting', 'active', 'paused', 'expired', 'rejected'] as const).map((status) => (
                     <button
                       key={status}
                       type="button"
@@ -1142,6 +1623,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                                 className={`font-semibold capitalize ${
                                   m.membershipStatus === 'active'
                                     ? 'text-lime-400'
+                                    : m.membershipStatus === 'awaiting'
+                                    ? 'text-sky-300'
                                     : m.membershipStatus === 'paused'
                                     ? 'text-amber-300'
                                     : m.membershipStatus === 'rejected' || m.membershipStatus === 'revoked'
@@ -1151,6 +1634,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                               >
                                 {m.membershipStatus}
                               </span>
+                              {m.membershipStatus === 'awaiting' && (
+                                <span className="rounded-md border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                  Not joined
+                                </span>
+                              )}
+                              {m.graceEndsAt !== null && (
+                                <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 tabular-nums">
+                                  Grace {formatDuration(Math.max(0, m.graceEndsAt - Date.now()))}
+                                </span>
+                              )}
+                              {m.membershipStatus === 'active' && m.joinPending && (
+                                <span className="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                  New link unopened
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setInspectScreenshotUrl(m.screenshotUrl)}
@@ -1162,15 +1660,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                             </div>
                           </td>
                           <td className="py-3.5 pr-4 text-zinc-300 tabular-nums">
-                            <div>Start: {formatDate(m.startedAt)}</div>
-                            <div className="text-zinc-500">
-                              {m.membershipStatus === 'paused' ? 'Paused' : `Exp: ${formatDate(m.expiresAt)}`}
+                            <div>
+                              Joined: {m.joinedAt ? formatDate(m.joinedAt) : 'never'}
                             </div>
+                            <div className="text-zinc-500">
+                              {m.membershipStatus === 'awaiting'
+                                ? 'Clock banked (starts on JOIN)'
+                                : m.membershipStatus === 'paused'
+                                ? 'Paused'
+                                : `Exp: ${formatDate(m.expiresAt)}`}
+                            </div>
+                            {m.accountPhone && (
+                              <div className="text-[11px] text-zinc-500">Account: {m.accountPhone}</div>
+                            )}
                           </td>
                           <td className="py-3.5 pr-4 font-mono font-semibold text-white tabular-nums">
                             {m.membershipStatus === 'pending'
                               ? '—'
                               : `${m.remainingDaysExact.toFixed(1)}d`}
+                            <div className="mt-0.5 font-sans text-[11px] font-normal text-zinc-500">
+                              Wallet: {currency} {m.walletPkr.toLocaleString()}
+                            </div>
                           </td>
                           <td className="py-3.5 text-right">
                             <div className="inline-flex flex-wrap justify-end gap-1.5">
@@ -1213,6 +1723,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                                     <Plus className="h-3.5 w-3.5" />
                                     Extend
                                   </button>
+                                  {m.accountPhone && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleResetPassword(m)}
+                                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 bg-[#0B0C0E] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-lime-400/50 hover:text-lime-300 cursor-pointer"
+                                    >
+                                      <KeyRound className="h-3.5 w-3.5" />
+                                      Password
+                                    </button>
+                                  )}
                                   {m.membershipStatus !== 'revoked' && (
                                     <button
                                       type="button"
@@ -1242,6 +1762,573 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
           )}
 
           {/* TAB 3: NOTIFICATIONS & OPTIONAL CONTENT */}
+          {activeTab === 'wallet' && (
+            <div className="space-y-6">
+              {/* Wallet totals */}
+              <section className="rounded-2xl border border-white/[0.08] bg-[#14161A] p-5 sm:p-6">
+                <h2 className="font-display text-lg font-bold text-white">Wallet Overview</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Money held in customer wallets, deposits waiting for you and days still banked.
+                </p>
+                <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Held in wallets', value: `${currency} ${walletStats.totalHeldPkr.toLocaleString()}` },
+                    { label: 'Deposits to confirm', value: String(walletStats.pendingDeposits) },
+                    { label: 'Days banked (unused)', value: `${walletStats.bankedDays}` },
+                    { label: 'Members in 48h grace', value: String(walletStats.inGrace) },
+                  ].map((stat) => (
+                    <div key={stat.label} className="rounded-xl border border-white/[0.06] bg-[#0B0C0E] p-4">
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-500">{stat.label}</p>
+                      <p className="mt-1 text-xl font-extrabold text-white tabular-nums">{stat.value}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Deposit confirmations */}
+              <section className="rounded-2xl border border-white/[0.08] bg-[#14161A] p-5 sm:p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white">Deposit Requests</h2>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Confirm the amount you actually received — the channel bonus is added on top automatically.
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                      walletStats.pendingDeposits > 0
+                        ? 'border-amber-400/40 bg-amber-400/10 text-amber-200'
+                        : 'border-white/10 bg-white/5 text-zinc-400'
+                    }`}
+                  >
+                    {walletStats.pendingDeposits} waiting
+                  </span>
+                </div>
+
+                {deposits.length === 0 ? (
+                  <p className="mt-4 rounded-xl border border-white/[0.06] bg-[#0B0C0E] p-6 text-center text-sm text-zinc-400">
+                    No deposits yet. Customers send money to a channel, then enter the TID or attach a screenshot — it lands here.
+                  </p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/[0.08] text-zinc-400">
+                          <th className="py-3 pr-4 font-medium">Customer</th>
+                          <th className="py-3 pr-4 font-medium">Channel</th>
+                          <th className="py-3 pr-4 font-medium">Sent</th>
+                          <th className="py-3 pr-4 font-medium">Amount received</th>
+                          <th className="py-3 pr-4 font-medium">State</th>
+                          <th className="py-3 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {deposits.map((d) => (
+                          <tr key={d.id} className="hover:bg-white/[0.02]">
+                            <td className="py-3.5 pr-4">
+                              <p className="font-semibold text-white">{d.phone || `user #${d.userId}`}</p>
+                              {d.groupPhone && <p className="mt-0.5 text-zinc-500">Add to group: {d.groupPhone}</p>}
+                              {d.note && <p className="mt-0.5 text-zinc-500">{d.note}</p>}
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              <p className="text-white">{d.channelName}</p>
+                              <p className="text-zinc-500">
+                                bonus {d.bonusPct >= 0 ? '+' : ''}
+                                {d.bonusPct}%
+                              </p>
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              {d.screenshotUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectScreenshotUrl(d.screenshotUrl)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-zinc-200 hover:bg-white/10 cursor-pointer"
+                                >
+                                  <ImageIcon className="h-3.5 w-3.5" />
+                                  View
+                                </button>
+                              ) : (
+                                <span className="text-zinc-500">{d.tid ? 'Screenshot not sent' : 'No proof'}</span>
+                              )}
+                              {d.tid && <p className="mt-1 text-zinc-300">TID {d.tid}</p>}
+                              <p className="mt-1 text-zinc-500">{formatDateTime(d.createdAt)}</p>
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              {d.state === 'pending' ? (
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={depositAmounts[String(d.id)] ?? (d.amountPkr == null ? '' : String(d.amountPkr))}
+                                  onChange={(e) =>
+                                    setDepositAmounts((prev) => ({ ...prev, [String(d.id)]: e.target.value }))
+                                  }
+                                  placeholder={currency}
+                                  className="min-h-[40px] w-28 rounded-lg border border-white/10 bg-[#0B0C0E] px-3 text-sm text-white focus:border-lime-400 focus:outline-none"
+                                />
+                              ) : (
+                                <span className="tabular-nums text-white">
+                                  {d.amountPkr == null ? '—' : `${currency} ${d.amountPkr.toLocaleString()}`}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              <span
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize ${
+                                  d.state === 'credited'
+                                    ? 'border-lime-400/30 bg-lime-400/10 text-lime-200'
+                                    : d.state === 'rejected'
+                                      ? 'border-red-500/30 bg-red-500/10 text-red-200'
+                                      : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+                                }`}
+                              >
+                                {d.state}
+                              </span>
+                            </td>
+                            <td className="py-3.5">
+                              {d.state === 'pending' ? (
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCreditDeposit(d)}
+                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-lime-400 px-3 py-1.5 text-xs font-extrabold text-zinc-950 hover:bg-lime-300 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    Credit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRejectDeposit(d)}
+                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-200 hover:bg-red-500/20 cursor-pointer"
+                                  >
+                                    <XCircle className="h-3.5 w-3.5" />
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <p className="text-right text-zinc-500">Handled</p>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* Plan builder */}
+              <section className="rounded-2xl border border-white/[0.08] bg-[#14161A] p-5 sm:p-6">
+                <h2 className="font-display text-lg font-bold text-white">Group days &amp; folders</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Durations are what customers pick when they tap the paid group; the clock starts on JOIN. Folders are the mega
+                  links shown on the Folders tab.
+                </p>
+
+                {(['access', 'pack'] as const).map((kind) => {
+                  const rows = plans.filter((p) => p.kind === kind);
+                  return (
+                    <div key={kind} className="mt-5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                        {kind === 'access' ? 'Paid group durations' : 'Video folders'}
+                      </h3>
+                      <div className="mt-2 overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-white/[0.08] text-zinc-400">
+                              <th className="py-3 pr-4 font-medium">{kind === 'access' ? 'Duration' : 'Folder'}</th>
+                              <th className="py-3 pr-4 font-medium">{kind === 'access' ? 'Gives' : 'Contents'}</th>
+                              <th className="py-3 pr-4 font-medium">Price</th>
+                              <th className="py-3 pr-4 font-medium">Visible</th>
+                              <th className="py-3 text-right font-medium">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/[0.06]">
+                            {rows.length === 0 && (
+                              <tr>
+                                <td colSpan={5} className="py-4 text-zinc-500">
+                                  {kind === 'access'
+                                    ? 'Nothing on offer yet — add 1 day, 1 week and 30 days below.'
+                                    : 'No folders yet — add the mega links you sell below.'}
+                                </td>
+                              </tr>
+                            )}
+                            {rows.map((p) => (
+                              <tr key={p.id} className={`hover:bg-white/[0.02] ${p.active ? '' : 'opacity-50'}`}>
+                                <td className="py-3.5 pr-4">
+                                  <p className="font-semibold text-white">{p.name}</p>
+                                  {p.kind === 'pack' && <p className="mt-0.5 max-w-[240px] truncate text-zinc-500">{p.link}</p>}
+                                </td>
+                                <td className="py-3.5 pr-4 text-zinc-400">
+                                  {p.kind === 'access' ? (
+                                    `${p.valueDays} day(s)`
+                                  ) : (
+                                    [p.sizeGb ? `${p.sizeGb} GB` : null, p.fileCount ? `${p.fileCount} files` : null]
+                                      .filter(Boolean)
+                                      .join(' · ') || '—'
+                                  )}
+                                  {p.kind === 'pack' && p.description && (
+                                    <p className="mt-0.5 max-w-[240px] text-zinc-500">{p.description}</p>
+                                  )}
+                                </td>
+                                <td className="py-3.5 pr-4 tabular-nums text-white">
+                                  {currency} {p.pricePkr.toLocaleString()}
+                                </td>
+                                <td className="py-3.5 pr-4">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void (async () => {
+                                        if (!adminToken) return;
+                                        try {
+                                          await adminJson(`/api/admin/plans/${p.id}`, 'PUT', { active: !p.active });
+                                          await fetchDashboard(adminToken);
+                                          onDataChanged();
+                                        } catch (err: unknown) {
+                                          showNotice('err', err instanceof Error ? err.message : 'Could not update the plan.');
+                                        }
+                                      })()
+                                    }
+                                    className={`min-h-[36px] rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                                      p.active
+                                        ? 'border-lime-400/30 bg-lime-400/10 text-lime-200'
+                                        : 'border-white/10 bg-white/5 text-zinc-400'
+                                    }`}
+                                  >
+                                    {p.active ? 'Live' : 'Hidden'}
+                                  </button>
+                                </td>
+                                <td className="py-3.5">
+                                  <div className="flex justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => editPlan(p)}
+                                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-white/10 cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeletePlan(p)}
+                                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-200 hover:bg-red-500/20 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                      Remove
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div className="mt-5 rounded-xl border border-white/[0.06] bg-[#0B0C0E] p-4 sm:p-5">
+                  <h3 className="text-sm font-bold text-white">
+                    {planDraft.id === null
+                      ? planDraft.kind === 'pack'
+                        ? 'Add a folder'
+                        : 'Add a duration'
+                      : `Edit “${planDraft.name}”`}
+                  </h3>
+                  <div className="mt-3 flex gap-1 rounded-xl border border-white/[0.06] bg-[#14161A] p-1">
+                    {(['access', 'pack'] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setPlanDraft((prev) => ({ ...prev, kind }))}
+                        className={`min-h-[38px] flex-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          planDraft.kind === kind ? 'bg-lime-400 text-zinc-950' : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {kind === 'access' ? 'Group days (duration)' : 'Folder (mega link)'}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400">Name</label>
+                      <input
+                        type="text"
+                        value={planDraft.name}
+                        onChange={(e) => setPlanDraft((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder={planDraft.kind === 'pack' ? 'Mega Links Vault' : '1 Week'}
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">Price ({currency})</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={planDraft.price}
+                        onChange={(e) => setPlanDraft((prev) => ({ ...prev, price: e.target.value }))}
+                        placeholder="1500"
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
+                      />
+                    </div>
+                    {planDraft.kind === 'access' ? (
+                      <div>
+                        <label className="block text-xs text-zinc-400">Days granted</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={planDraft.days}
+                          onChange={(e) => setPlanDraft((prev) => ({ ...prev, days: e.target.value }))}
+                          placeholder="7"
+                          className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs text-zinc-400">Mega link (https://…)</label>
+                        <input
+                          type="url"
+                          value={planDraft.link}
+                          onChange={(e) => setPlanDraft((prev) => ({ ...prev, link: e.target.value }))}
+                          placeholder="https://drive.google.com/drive/folders/…"
+                          className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                    {planDraft.kind === 'pack' && (
+                      <>
+                        <div>
+                          <label className="block text-xs text-zinc-400">Size (GB)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.1"
+                            value={planDraft.sizeGb}
+                            onChange={(e) => setPlanDraft((prev) => ({ ...prev, sizeGb: e.target.value }))}
+                            placeholder="4.5"
+                            className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-zinc-400">Number of files</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={planDraft.fileCount}
+                            onChange={(e) => setPlanDraft((prev) => ({ ...prev, fileCount: e.target.value }))}
+                            placeholder="120"
+                            className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+                    <div>
+                      <label className="block text-xs text-zinc-400">Badge (optional)</label>
+                      <input
+                        type="text"
+                        value={planDraft.tag}
+                        onChange={(e) => setPlanDraft((prev) => ({ ...prev, tag: e.target.value }))}
+                        placeholder="BEST VALUE"
+                        className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-4">
+                    <label className="block text-xs text-zinc-400">Short description (optional)</label>
+                    <input
+                      type="text"
+                      value={planDraft.blurb}
+                      onChange={(e) => setPlanDraft((prev) => ({ ...prev, blurb: e.target.value }))}
+                      placeholder={planDraft.kind === 'pack' ? 'Full 2026 collection' : 'Seven days in the paid group.'}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                    />
+                  </div>
+                  {planDraft.kind === 'pack' && (
+                    <div className="mt-4">
+                      <label className="block text-xs text-zinc-400">What is included (shown on the folder card)</label>
+                      <textarea
+                        rows={3}
+                        value={planDraft.description}
+                        onChange={(e) => setPlanDraft((prev) => ({ ...prev, description: e.target.value }))}
+                        placeholder="25 workout videos, no gear needed + the printable plan."
+                        className="mt-1 w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 py-3 text-sm text-white focus:border-lime-400 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                    <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={planDraft.active}
+                        onChange={(e) => setPlanDraft((prev) => ({ ...prev, active: e.target.checked }))}
+                        className="h-4 w-4 accent-lime-400"
+                      />
+                      Show in the app
+                    </label>
+                    <div className="flex gap-2">
+                      {planDraft.id !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanDraft(EMPTY_PLAN)}
+                          className="inline-flex min-h-[44px] items-center rounded-xl border border-white/10 bg-white/5 px-4 text-xs font-bold text-zinc-300 hover:bg-white/10 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={planBusy}
+                        onClick={() => void handleSavePlan()}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-lime-400 px-5 text-xs font-extrabold text-zinc-950 hover:bg-lime-300 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {planBusy ? 'Saving...' : planDraft.id === null ? (planDraft.kind === 'pack' ? 'Add folder' : 'Add duration') : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Deposit channels */}
+              <section className="rounded-2xl border border-white/[0.08] bg-[#14161A] p-5 sm:p-6">
+                <h2 className="font-display text-lg font-bold text-white">Deposit Channels</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  These are the accounts customers transfer to. A positive bonus rewards them, a negative fee is deducted.
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400">Currency label</label>
+                    <input
+                      type="text"
+                      value={currencyDraft}
+                      onChange={(e) => setCurrencyDraft(e.target.value)}
+                      maxLength={8}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#0B0C0E] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 flex items-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChannelDraft((prev) => [
+                          ...prev,
+                          {
+                            id: `ch${Date.now().toString().slice(-6)}`,
+                            name: `Channel ${prev.length + 1}`,
+                            holder: '',
+                            number: '',
+                            bonusPct: 0,
+                            instructions: [],
+                            active: true,
+                          },
+                        ])
+                      }
+                      disabled={channelDraft.length >= 12}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-xs font-bold text-zinc-200 hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add channel
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 space-y-4">
+                  {channelDraft.map((ch, i) => (
+                    <div key={ch.id + String(i)} className="rounded-xl border border-white/[0.06] bg-[#0B0C0E] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">Channel {i + 1}</p>
+                        <div className="flex items-center gap-3">
+                          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={ch.active}
+                              onChange={(e) => patchChannel(i, { active: e.target.checked })}
+                              className="h-4 w-4 accent-lime-400"
+                            />
+                            Offered
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setChannelDraft((prev) => prev.filter((_, x) => x !== i))}
+                            disabled={channelDraft.length <= 1}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 text-xs font-bold text-red-200 hover:bg-red-500/20 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input
+                          type="text"
+                          value={ch.name}
+                          onChange={(e) => patchChannel(i, { name: e.target.value })}
+                          placeholder="Name (EasyPaisa)"
+                          className="min-h-[44px] rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={ch.holder}
+                          onChange={(e) => patchChannel(i, { holder: e.target.value })}
+                          placeholder="Account holder"
+                          className="min-h-[44px] rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={ch.number}
+                          onChange={(e) => patchChannel(i, { number: e.target.value })}
+                          placeholder="Number / IBAN"
+                          className="min-h-[44px] rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs text-zinc-400">Bonus %</label>
+                          <input
+                            type="number"
+                            min={-50}
+                            max={50}
+                            value={ch.bonusPct}
+                            onChange={(e) => patchChannel(i, { bonusPct: Number(e.target.value) })}
+                            className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-zinc-400">
+                            Instructions (one per line, max 6)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={ch.instructions.join('\n')}
+                            onChange={(e) =>
+                              patchChannel(i, { instructions: e.target.value.split('\n').slice(0, 6) })
+                            }
+                            placeholder="Send to the number above, then attach the screenshot here."
+                            className="mt-1 w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 py-2.5 text-sm text-white focus:border-lime-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-5 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={channelBusy}
+                    onClick={() => void handleSaveChannels()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-lime-400 px-5 text-xs font-extrabold text-zinc-950 hover:bg-lime-300 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {channelBusy ? 'Saving...' : 'Save channels'}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
           {activeTab === 'content' && (
             <div className="space-y-6">
               {/* Push Notification Broadcaster */}
@@ -1501,6 +2588,138 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                   ))}
                 </div>
               </section>
+
+              {/* Gallery — portfolio images shown on the customer Gallery tab */}
+              <section className="rounded-2xl border border-white/[0.08] bg-[#14161A] p-5 sm:p-6">
+                <h2 className="font-display text-lg font-bold text-white">
+                  {editingGalleryId ? 'Edit Gallery Image' : 'Add a Portfolio Image'}
+                </h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  These land on the Gallery tab of every customer app — show people what they get before they pay.
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400">Title</label>
+                    <input
+                      type="text"
+                      value={galleryTitle}
+                      onChange={(e) => setGalleryTitle(e.target.value)}
+                      placeholder="e.g. Before / after retouch set"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#0B0C0E] px-3.5 py-2 text-sm text-white focus:border-lime-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400">Caption (optional)</label>
+                    <input
+                      type="text"
+                      value={galleryCaption}
+                      onChange={(e) => setGalleryCaption(e.target.value)}
+                      placeholder="One line shown under the image"
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#0B0C0E] px-3.5 py-2 text-sm text-white focus:border-lime-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      {editingGalleryId ? 'Replace image (optional)' : 'Image'}
+                    </label>
+                    <label className="mt-1 flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-[#0B0C0E] px-3 text-xs text-zinc-300 hover:border-lime-400/50">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span className="truncate">{galleryFile ? galleryFile.name : 'Choose a JPG or PNG'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => setGalleryFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {galleryPreview && (
+                  <img
+                    src={galleryPreview}
+                    alt="Selected portfolio image"
+                    className="mt-4 h-32 w-full rounded-xl border border-white/10 object-cover"
+                  />
+                )}
+
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  {editingGalleryId && (
+                    <button
+                      type="button"
+                      onClick={resetGalleryForm}
+                      className="min-h-[44px] rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveGallery()}
+                    disabled={galleryBusy}
+                    className="min-h-[44px] rounded-xl bg-lime-400 px-5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-lime-300 disabled:opacity-50 cursor-pointer"
+                  >
+                    {galleryBusy ? 'Saving...' : editingGalleryId ? 'Update Image' : 'Add to Gallery'}
+                  </button>
+                </div>
+
+                {gallery.length === 0 ? (
+                  <p className="mt-5 border-t border-white/[0.06] pt-4 text-xs text-zinc-400">
+                    No portfolio images yet — the Gallery tab shows an empty state until you add one.
+                  </p>
+                ) : (
+                  <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-white/[0.06] pt-4">
+                    {gallery.map((g) => (
+                      <div
+                        key={g.id}
+                        className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0C0E] p-3"
+                      >
+                        <img
+                          src={g.imageUrl}
+                          alt={g.title}
+                          className={`h-14 w-14 shrink-0 rounded-lg object-cover ${g.active ? '' : 'opacity-40'}`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">{g.title}</p>
+                          <p className="text-xs text-zinc-400 truncate">{g.caption || (g.active ? 'Visible to customers' : 'Hidden')}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleGallery(g)}
+                            title={g.active ? 'Hide from customers' : 'Make visible'}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            {g.active ? 'Hide' : 'Show'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingGalleryId(g.id);
+                              setGalleryTitle(g.title);
+                              setGalleryCaption(g.caption || '');
+                              setGalleryFile(null);
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteGallery(g.id)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1 text-xs text-red-300 hover:bg-red-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </div>
@@ -1515,7 +2734,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
         >
           <div className="relative max-w-lg w-full rounded-2xl border border-white/10 bg-[#14161A] p-4">
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-semibold text-white">Easypaisa Payment Screenshot</span>
+              <span className="text-sm font-semibold text-white">Payment screenshot</span>
               <button
                 type="button"
                 onClick={() => setInspectScreenshotUrl(null)}

@@ -1,0 +1,14 @@
+node_modules
+dist
+build
+data
+coverage
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Dockerfile
+.dockerignore

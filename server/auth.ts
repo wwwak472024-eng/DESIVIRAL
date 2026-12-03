@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { getSetting, setSetting, type AdminCredentialConfig } from './db.ts';
+import { getSetting, setSetting, type AdminCredentialConfig, type UserRow } from './db.ts';
 
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -110,5 +110,70 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     res.status(401).json({ error: 'Unauthorized: valid admin session required.' });
     return;
   }
+  next();
+}
+
+export interface AuthedRequest extends Request {
+  userId?: number;
+}
+
+export function hashUserPassword(password: string, saltHex?: string): { hashHex: string; saltHex: string } {
+  return hashPassword(password, saltHex);
+}
+
+export function verifyUserPassword(user: UserRow, password: string): boolean {
+  const { hashHex } = hashUserPassword(password, user.salt);
+  const a = Buffer.from(hashHex, 'hex');
+  const b = Buffer.from(user.passwordHash, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function signUserToken(userId: number): string {
+  const payload = {
+    role: 'user',
+    uid: userId,
+    iat: Date.now(),
+    exp: Date.now() + 90 * 24 * 60 * 60 * 1000,
+    jti: crypto.randomBytes(12).toString('hex'),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+/** Returns the account id behind a customer session token, or null. Admin tokens are rejected here. */
+export function verifyUserToken(token: string | undefined): number | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      role?: string;
+      uid?: number;
+      exp?: number;
+    };
+    if (parsed.role !== 'user') return null;
+    if (!parsed.exp || Date.now() > parsed.exp) return null;
+    return typeof parsed.uid === 'number' ? parsed.uid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function requireUser(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const fromHeader = extractBearerToken(req);
+  const userId = verifyUserToken(fromHeader);
+  if (userId === null) {
+    res.status(401).json({ error: 'Sign in with your phone number and password to continue.' });
+    return;
+  }
+  req.userId = userId;
   next();
 }
