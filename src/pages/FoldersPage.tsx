@@ -74,7 +74,9 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
               meta={
                 plan.unlocked
                   ? 'Unlocked — the folder link is yours permanently.'
-                  : `One-time ${money(currency, plan.pricePkr)}, paid from your wallet`
+                  : short
+                    ? `One-time ${money(currency, plan.pricePkr)} — top up your wallet to buy it`
+                    : `One-time ${money(currency, plan.pricePkr)}, paid from your wallet`
               }
               stats={folderSpec(plan)}
               cover={plan.imageUrl}
@@ -84,7 +86,7 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
                 plan.unlocked
                   ? { label: 'OPEN FOLDER', href: plan.link }
                   : {
-                      label: short ? 'DEPOSIT TO AFFORD' : `BUY · ${money(currency, plan.pricePkr)}`,
+                      label: `BUY · ${money(currency, plan.pricePkr)}`,
                       variant: short ? 'ghost' : undefined,
                       onClick: short ? () => onNavigate('wallet') : () => onBuy(plan),
                       disabled: busyPlanId === plan.id,
