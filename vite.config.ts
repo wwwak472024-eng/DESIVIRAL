@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'push-sw.js'],
+        includeAssets: ['favicon-64.png', 'apple-touch-icon.png', 'push-sw.js'],
         manifest: {
           id: '/',
           name: 'LimeCircle Membership',
