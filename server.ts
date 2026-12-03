@@ -37,6 +37,7 @@ import {
 } from './server/countdown.ts';
 import {
   createUser,
+  DATA_DIR,
   db,
   findOrCreateDepositAccount,
   findUserByPhone,
@@ -392,6 +393,17 @@ async function startServer() {
       return;
     }
     res.sendFile(resolved);
+  });
+
+  // Android Trusted Web Activity verification: drop PWABuilder's statement at DATA_DIR/assetlinks.json
+  // and the APK opens the site full-screen instead of showing a browser address bar.
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const file = path.join(DATA_DIR, 'assetlinks.json');
+    if (!fs.existsSync(file)) {
+      res.status(404).json({ error: 'assetlinks.json not configured.' });
+      return;
+    }
+    res.type('application/json').set('Cache-Control', 'public, max-age=3600').send(fs.readFileSync(file, 'utf8'));
   });
 
   // Serve private payment screenshots ONLY to authenticated Admin OR matching membershipToken
