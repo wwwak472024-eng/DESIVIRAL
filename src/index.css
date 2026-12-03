@@ -726,6 +726,23 @@ button.list-item {
   background: linear-gradient(135deg, #0c2233, #081016);
 }
 
+/* A folder cover image gets more room than the logo badge it replaces. */
+.gcard .art.hascover {
+  height: 172px;
+}
+
+.gcard .art .coverimg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gcard .art .tag {
+  z-index: 1;
+}
+
 .gcard .art .tag {
   position: absolute;
   top: 10px;
@@ -900,28 +917,35 @@ button.list-item {
   background: var(--brand);
 }
 
-.bullets {
-  margin: 0;
-  padding-left: 0;
-  list-style: none;
+/* The payee block is read aloud / copied by hand, so the holder name and number stay large. */
+.payee .chan {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 
-.bullets li {
-  position: relative;
-  padding-left: 18px;
+.payee .holder {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  margin-top: 3px;
+}
+
+.payee .num {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.payhint {
+  margin: 12px 0 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
-  margin-bottom: 9px;
-}
-
-.bullets li::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 6px;
-  width: 9px;
-  height: 2px;
-  background: var(--brand);
 }
 
 .cta {
@@ -1091,19 +1115,18 @@ label.f {
 }
 
 /* Gallery — portfolio images */
+/* One column, full width: the media is the content, so it gets the whole phone. */
 .gallery {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  grid-template-columns: 1fr;
+  gap: 14px;
 }
 
 .gitem {
-  display: flex;
-  flex-direction: column;
+  display: block;
   padding: 0;
   font: inherit;
   color: inherit;
-  text-align: left;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -1112,30 +1135,13 @@ label.f {
   cursor: pointer;
 }
 
-.gitem img {
+.gitem img,
+.gitem video {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
   background: var(--inset);
-}
-
-.gitem .cap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px 12px;
-}
-
-.gitem .cap .nm {
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.gitem .cap .sub {
-  font-size: 11.5px;
-  color: var(--muted);
-  line-height: 1.35;
 }
 
 .lightbox {
@@ -1159,30 +1165,15 @@ label.f {
   max-width: 100%;
 }
 
-.lightbox img {
+.lightbox img,
+.lightbox video {
   display: block;
-  max-width: 100%;
-  max-height: 72dvh;
+  width: 100%;
+  max-width: 720px;
+  max-height: 82dvh;
   border-radius: 14px;
   background: var(--inset);
-}
-
-.lbxcap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  text-align: center;
-}
-
-.lbxcap b {
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.lbxcap span {
-  font-size: 12.5px;
-  color: var(--muted);
-  max-width: 420px;
+  object-fit: contain;
 }
 
 .lbx {
@@ -1228,7 +1219,7 @@ label.f {
 
 @media (min-width: 620px) {
   .gallery {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

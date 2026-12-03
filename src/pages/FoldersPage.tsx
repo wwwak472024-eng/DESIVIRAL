@@ -77,6 +77,7 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
                   : `One-time ${money(currency, plan.pricePkr)}, paid from your wallet`
               }
               stats={folderSpec(plan)}
+              cover={plan.imageUrl}
               pill={plan.unlocked ? { tone: 'ok', text: 'Unlocked' } : undefined}
               initials={plan.name.slice(0, 2).toUpperCase()}
               cta={
@@ -89,7 +90,7 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
                       disabled: busyPlanId === plan.id,
                     }
               }
-              note={plan.description ?? undefined}
+              note={[plan.blurb, plan.description].filter(Boolean).join(' · ') || undefined}
             />
           );
         })

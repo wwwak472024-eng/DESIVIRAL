@@ -253,14 +253,11 @@ export const WalletPage: React.FC<Props> = ({
             <SectionHead title="Step 2 · Send it to this account" />
             {active && (
               <div className="card">
-                <div className="row between">
-                  <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--faint)' }}>
-                      {active.name} · {active.holder}
-                    </div>
-                    <div className="mono" style={{ fontSize: 18, marginTop: 4, fontWeight: 800 }}>
-                      {active.number}
-                    </div>
+                <div className="row between" style={{ alignItems: 'flex-start' }}>
+                  <div className="payee">
+                    <div className="chan">{active.name}</div>
+                    <div className="holder">{active.holder}</div>
+                    <div className="mono num">{active.number}</div>
                   </div>
                   <button type="button" className="btn sm ghost" onClick={() => void copyNumber()}>
                     {copied ? <Check size={14} /> : <Copy size={14} />}
@@ -275,11 +272,7 @@ export const WalletPage: React.FC<Props> = ({
                     {active.bonusPct >= 0 ? `+${active.bonusPct}% bonus` : `${active.bonusPct}%`}
                   </Pill>
                 </div>
-                <ul className="bullets" style={{ marginTop: 12 }}>
-                  {(active.instructions.length ? active.instructions : ['Send the amount from your banking app.']).map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
+                <p className="payhint">{active.instructions[0] ?? 'Send it from your own app, then add the proof below.'}</p>
               </div>
             )}
 

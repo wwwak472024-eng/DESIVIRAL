@@ -9,6 +9,10 @@ interface Props {
   onNavigate: (route: Route) => void;
 }
 
+/** The admin uploader accepts video as well as images, and the stored URL keeps its extension. */
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|ogg|3gp)([?#]|$)/i;
+const isVideo = (url: string) => VIDEO_EXT.test(url);
+
 export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
@@ -37,7 +41,7 @@ export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
         <div className="lbl">Portfolio</div>
         <div className="big">{items.length ? `${items.length} work${items.length === 1 ? '' : 's'}` : 'Work samples'}</div>
         <p style={{ fontSize: 12, opacity: 0.92, marginTop: 10 }}>
-          A look at what the members get inside — tap any image to open it full screen.
+          A look at what members get inside — tap any image or video to open it full screen.
         </p>
       </div>
 
@@ -56,12 +60,12 @@ export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
       ) : (
         <div className="gallery">
           {items.map((g, i) => (
-            <button key={g.id} type="button" className="gitem" onClick={() => setOpenIndex(i)}>
-              <img src={g.imageUrl} alt={g.title} loading="lazy" />
-              <span className="cap">
-                <span className="nm">{g.title}</span>
-                {g.caption && <span className="sub">{g.caption}</span>}
-              </span>
+            <button key={g.id} type="button" className="gitem" onClick={() => setOpenIndex(i)} aria-label={`Open work ${i + 1}`}>
+              {isVideo(g.imageUrl) ? (
+                <video src={g.imageUrl} muted playsInline preload="metadata" />
+              ) : (
+                <img src={g.imageUrl} alt={g.title} loading="lazy" />
+              )}
             </button>
           ))}
         </div>
@@ -99,11 +103,11 @@ export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
             </>
           )}
           <div className="lbxbody" onClick={(e) => e.stopPropagation()}>
-            <img src={active.imageUrl} alt={active.title} />
-            <div className="lbxcap">
-              <b>{active.title}</b>
-              {active.caption && <span>{active.caption}</span>}
-            </div>
+            {isVideo(active.imageUrl) ? (
+              <video src={active.imageUrl} controls autoPlay playsInline />
+            ) : (
+              <img src={active.imageUrl} alt={active.title} />
+            )}
           </div>
         </div>
       )}

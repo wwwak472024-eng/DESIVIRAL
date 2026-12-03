@@ -54,6 +54,7 @@ export function GroupCard({
   meta,
   stats,
   imageUrl,
+  cover,
   free,
   initials,
   cta,
@@ -66,6 +67,8 @@ export function GroupCard({
   meta: string;
   stats?: string[];
   imageUrl?: string | null;
+  /** Full-bleed artwork for the card header, used instead of the small logo badge. */
+  cover?: string | null;
   free?: boolean;
   initials?: string;
   cta: CardCta;
@@ -75,11 +78,15 @@ export function GroupCard({
   const style = imageUrl ? { backgroundImage: `url(${imageUrl})` } : undefined;
   return (
     <article className="gcard">
-      <div className={`art${free ? ' free' : ''}`} style={style}>
+      <div className={`art${free ? ' free' : ''}${cover ? ' hascover' : ''}`} style={style}>
         <span className="tag">{tag}</span>
-        <span className="logo">
-          {imageUrl ? <img src={imageUrl} alt="" loading="lazy" /> : (initials ?? name.slice(0, 2).toUpperCase())}
-        </span>
+        {cover ? (
+          <img className="coverimg" src={cover} alt="" loading="lazy" />
+        ) : (
+          <span className="logo">
+            {imageUrl ? <img src={imageUrl} alt="" loading="lazy" /> : (initials ?? name.slice(0, 2).toUpperCase())}
+          </span>
+        )}
       </div>
       <div className="body">
         {kicker && <div className="kick">{kicker}</div>}

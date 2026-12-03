@@ -1011,12 +1011,13 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM plans WHERE id = ?').run(planId);
+    if (existing.imageUrl) deleteMediaFile(existing.imageUrl);
     broadcastSseEvent('plans_updated', { planId });
     res.json({ ok: true, hidden: false });
   });
 
   // Gallery: portfolio images the admin uploads, shown on the customer Gallery tab
-  const deleteGalleryFile = (imageUrl: string): void => {
+  const deleteMediaFile = (imageUrl: string): void => {
     const name = path.basename(decodeURIComponent(imageUrl.split('/').pop() || ''));
     if (!name) return;
     const resolved = path.resolve(MEDIA_DIR, name);
@@ -1035,7 +1036,7 @@ async function startServer() {
     const sortOrder = Math.max(0, Math.round(Number(req.body?.sortOrder) || 0));
 
     if (!title) {
-      if (req.file) deleteGalleryFile(req.file.filename);
+      if (req.file) deleteMediaFile(req.file.filename);
       res.status(400).json({ error: 'Give the image a title.' });
       return;
     }
@@ -1058,7 +1059,7 @@ async function startServer() {
     const itemId = Number(req.params.id);
     const existing = getGallery(itemId);
     if (!existing) {
-      if (req.file) deleteGalleryFile(req.file.filename);
+      if (req.file) deleteMediaFile(req.file.filename);
       res.status(404).json({ error: 'Gallery image not found.' });
       return;
     }
@@ -1073,7 +1074,7 @@ async function startServer() {
 
     db.prepare('UPDATE gallery_items SET title = ?, caption = ?, imageUrl = ?, active = ?, sortOrder = ?, updatedAt = ? WHERE id = ?')
       .run(title, caption, imageUrl, active, sortOrder, Date.now(), itemId);
-    if (req.file && imageUrl !== existing.imageUrl) deleteGalleryFile(existing.imageUrl);
+    if (req.file && imageUrl !== existing.imageUrl) deleteMediaFile(existing.imageUrl);
 
     const updated = getGallery(itemId)!;
     broadcastSseEvent('gallery_updated', { itemId });
@@ -1088,9 +1089,42 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM gallery_items WHERE id = ?').run(itemId);
-    deleteGalleryFile(existing.imageUrl);
+    deleteMediaFile(existing.imageUrl);
     broadcastSseEvent('gallery_updated', { itemId });
     res.json({ ok: true });
+  });
+
+  // Folder cover image, uploaded on its own so the JSON plan form keeps working unchanged
+  app.post('/api/admin/plans/:id/image', requireAdmin, mediaUpload.single('image'), (req, res) => {
+    const planId = Number(req.params.id);
+    const existing = getPlan(planId);
+    if (!existing) {
+      if (req.file) deleteMediaFile(req.file.filename);
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Choose an image to upload.' });
+      return;
+    }
+    const imageUrl = `/api/media/${encodeURIComponent(req.file.filename)}`;
+    db.prepare('UPDATE plans SET imageUrl = ?, updatedAt = ? WHERE id = ?').run(imageUrl, Date.now(), planId);
+    if (existing.imageUrl) deleteMediaFile(existing.imageUrl);
+    broadcastSseEvent('plans_updated', { planId });
+    res.json({ plan: planView(getPlan(planId)!, true, true) });
+  });
+
+  app.delete('/api/admin/plans/:id/image', requireAdmin, (req, res) => {
+    const planId = Number(req.params.id);
+    const existing = getPlan(planId);
+    if (!existing) {
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
+    db.prepare('UPDATE plans SET imageUrl = NULL, updatedAt = ? WHERE id = ?').run(Date.now(), planId);
+    if (existing.imageUrl) deleteMediaFile(existing.imageUrl);
+    broadcastSseEvent('plans_updated', { planId });
+    res.json({ plan: planView(getPlan(planId)!, true, true) });
   });
 
   app.put('/api/admin/channels', requireAdmin, (req, res) => {

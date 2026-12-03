@@ -27,6 +27,8 @@ export interface PlanView {
   sizeGb: number | null;
   fileCount: number | null;
   description: string | null;
+  /** Cover image for a folder, shown on the Folders page. */
+  imageUrl: string | null;
   /** Only sent to the account that already owns the pack. */
   link?: string;
   unlocked?: boolean;
@@ -46,6 +48,7 @@ export function planView(plan: PlanRow, unlocked: boolean, revealLink: boolean):
     sizeGb: plan.sizeGb,
     fileCount: plan.fileCount,
     description: plan.description,
+    imageUrl: plan.imageUrl,
     unlocked,
   };
   if (unlocked && revealLink && plan.link) view.link = plan.link;

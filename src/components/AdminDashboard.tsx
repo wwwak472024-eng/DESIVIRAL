@@ -61,6 +61,7 @@ const EMPTY_PLAN: PlanDraft = {
   sizeGb: '',
   fileCount: '',
   description: '',
+  imageUrl: '',
   tag: '',
   blurb: '',
   active: true,
@@ -77,6 +78,8 @@ interface PlanDraft {
   sizeGb: string;
   fileCount: string;
   description: string;
+  /** Cover image already saved on the server, shown when editing an existing folder. */
+  imageUrl: string;
   tag: string;
   blurb: string;
   active: boolean;
@@ -170,6 +173,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
   const [depositAmounts, setDepositAmounts] = useState<Record<string, string>>({});
   const [planDraft, setPlanDraft] = useState<PlanDraft>(EMPTY_PLAN);
   const [planBusy, setPlanBusy] = useState(false);
+  const [planImageFile, setPlanImageFile] = useState<File | null>(null);
+  const [planImagePreview, setPlanImagePreview] = useState<string | null>(null);
   const [channelDraft, setChannelDraft] = useState<AdminDepositChannel[]>([]);
   const [currencyDraft, setCurrencyDraft] = useState('Rs');
   const [channelBusy, setChannelBusy] = useState(false);
@@ -232,6 +237,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     setGalleryPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [galleryFile]);
+
+  useEffect(() => {
+    if (!planImageFile) {
+      setPlanImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(planImageFile);
+    setPlanImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [planImageFile]);
 
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -669,10 +684,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       sizeGb: p.sizeGb ? String(p.sizeGb) : '',
       fileCount: p.fileCount ? String(p.fileCount) : '',
       description: p.description ?? '',
+      imageUrl: p.imageUrl ?? '',
       tag: p.tag ?? '',
       blurb: p.blurb ?? '',
       active: p.active,
     });
+    setPlanImageFile(null);
   };
 
   const handleSavePlan = async () => {
@@ -694,14 +711,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       body.description = planDraft.description.trim();
     }
     try {
-      if (planDraft.id === null) await adminJson('/api/admin/plans', 'POST', body);
-      else await adminJson(`/api/admin/plans/${planDraft.id}`, 'PUT', body);
+      const saved =
+        planDraft.id === null
+          ? await adminJson('/api/admin/plans', 'POST', body)
+          : await adminJson(`/api/admin/plans/${planDraft.id}`, 'PUT', body);
+      const planId = planDraft.id ?? Number(saved?.plan?.id);
+      if (planImageFile && planId) {
+        const form = new FormData();
+        form.append('image', planImageFile);
+        const res = await fetch(`/api/admin/plans/${planId}/image`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'The folder was saved, but its image was not.');
+      }
       await fetchDashboard(adminToken);
       onDataChanged();
       setPlanDraft(EMPTY_PLAN);
-      showNotice('ok', planDraft.id === null ? 'Plan added.' : 'Plan updated.');
+      setPlanImageFile(null);
+      showNotice('ok', planDraft.id === null ? (planDraft.kind === 'pack' ? 'Folder added.' : 'Duration added.') : 'Plan updated.');
     } catch (err: unknown) {
       showNotice('err', err instanceof Error ? err.message : 'Could not save the plan.');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const handleRemovePlanImage = async () => {
+    if (!adminToken || planDraft.id === null) return;
+    setPlanBusy(true);
+    try {
+      await adminJson(`/api/admin/plans/${planDraft.id}/image`, 'DELETE');
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      setPlanDraft((prev) => ({ ...prev, imageUrl: '' }));
+      setPlanImageFile(null);
+      showNotice('ok', 'Folder image removed.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not remove the image.');
     } finally {
       setPlanBusy(false);
     }
@@ -2120,6 +2169,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                             className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 text-sm text-white tabular-nums focus:border-lime-400 focus:outline-none"
                           />
                         </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs text-zinc-400">Cover image (shown at the top of the folder card)</label>
+                          <label className="mt-1 flex min-h-[48px] cursor-pointer items-center gap-2 rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3.5 text-xs text-zinc-400 hover:bg-white/[0.07]">
+                            <Upload className="h-3.5 w-3.5" />
+                            {planImageFile?.name ?? (planDraft.imageUrl ? 'Replace the current image' : 'Choose an image')}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              onChange={(e) => setPlanImageFile(e.target.files?.[0] ?? null)}
+                            />
+                          </label>
+                          {(planImagePreview ?? planDraft.imageUrl) && (
+                            <div className="mt-3 flex items-center gap-3">
+                              <img
+                                src={planImagePreview ?? planDraft.imageUrl}
+                                alt=""
+                                className="h-24 w-40 rounded-xl border border-white/10 object-cover"
+                              />
+                              {planDraft.id !== null && (
+                                <button
+                                  type="button"
+                                  disabled={planBusy}
+                                  onClick={() => void handleRemovePlanImage()}
+                                  className="inline-flex min-h-[40px] items-center rounded-xl border border-white/10 bg-white/5 px-3.5 text-xs font-bold text-zinc-300 hover:bg-white/10 cursor-pointer"
+                                >
+                                  Remove image
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <p className="mt-2 text-[11px] text-zinc-500">
+                            The image uploads with the folder. Landscape, about 1200×800, looks best.
+                          </p>
+                        </div>
                       </>
                     )}
                     <div>
@@ -2170,7 +2254,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                       {planDraft.id !== null && (
                         <button
                           type="button"
-                          onClick={() => setPlanDraft(EMPTY_PLAN)}
+                          onClick={() => {
+                            setPlanDraft(EMPTY_PLAN);
+                            setPlanImageFile(null);
+                          }}
                           className="inline-flex min-h-[44px] items-center rounded-xl border border-white/10 bg-white/5 px-4 text-xs font-bold text-zinc-300 hover:bg-white/10 cursor-pointer"
                         >
                           Cancel
@@ -2297,15 +2384,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                         </div>
                         <div className="sm:col-span-3">
                           <label className="block text-xs text-zinc-400">
-                            Instructions (one per line, max 6)
+                            Instruction line (only the first line shows on the deposit screen)
                           </label>
                           <textarea
-                            rows={2}
+                            rows={1}
                             value={ch.instructions.join('\n')}
                             onChange={(e) =>
                               patchChannel(i, { instructions: e.target.value.split('\n').slice(0, 6) })
                             }
-                            placeholder="Send to the number above, then attach the screenshot here."
+                            placeholder="Send it from your Easypaisa app, then add the proof below."
                             className="mt-1 w-full rounded-xl border border-white/10 bg-[#14161A] px-3.5 py-2.5 text-sm text-white focus:border-lime-400 focus:outline-none"
                           />
                         </div>

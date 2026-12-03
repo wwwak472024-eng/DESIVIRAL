@@ -25,6 +25,8 @@ export interface PlanView {
   sizeGb: number | null;
   fileCount: number | null;
   description: string | null;
+  /** Cover image for a folder, shown on the Folders page. */
+  imageUrl: string | null;
   /** Only present for a pack this account already unlocked. */
   link?: string;
   unlocked?: boolean;

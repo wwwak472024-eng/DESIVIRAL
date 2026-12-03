@@ -120,6 +120,7 @@ export interface PlanRow {
   sizeGb: number | null;
   fileCount: number | null;
   description: string | null;
+  imageUrl: string | null;
   pricePkr: number;
   active: number;
   sortOrder: number;
@@ -187,11 +188,7 @@ export const DEFAULT_DEPOSIT_CHANNELS: DepositChannel[] = [
     holder: 'Muhammad Ali',
     number: '0300-0000000',
     bonusPct: 2,
-    instructions: [
-      'Send the amount to the Easypaisa number above.',
-      'Attach the payment screenshot below.',
-      'The admin confirms what arrived and credits your wallet.',
-    ],
+    instructions: ['Send it from your Easypaisa app, then add the proof below.'],
     active: true,
   },
   {
@@ -200,11 +197,7 @@ export const DEFAULT_DEPOSIT_CHANNELS: DepositChannel[] = [
     holder: 'Muhammad Ali',
     number: '0345-0000000',
     bonusPct: -2,
-    instructions: [
-      'Send the amount to the JazzCash number above.',
-      'Attach the payment screenshot below.',
-      'The admin confirms what arrived and credits your wallet.',
-    ],
+    instructions: ['Send it from your JazzCash app, then add the proof below.'],
     active: true,
   },
   {
@@ -213,11 +206,7 @@ export const DEFAULT_DEPOSIT_CHANNELS: DepositChannel[] = [
     holder: 'Muhammad Ali',
     number: 'PK00XXXX0000000000000000',
     bonusPct: 0,
-    instructions: [
-      'Transfer to the account or Raast ID above.',
-      'Attach the transfer receipt below.',
-      'The admin confirms what arrived and credits your wallet.',
-    ],
+    instructions: ['Transfer to the account or Raast ID above, then add the proof below.'],
     active: true,
   },
 ];
@@ -359,6 +348,7 @@ db.exec(`
     sizeGb REAL,
     fileCount INTEGER,
     description TEXT,
+    imageUrl TEXT,
     pricePkr INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
     sortOrder INTEGER NOT NULL DEFAULT 0,
@@ -429,6 +419,7 @@ ensureColumn('users', 'walletPkr', 'walletPkr INTEGER NOT NULL DEFAULT 0');
 ensureColumn('plans', 'sizeGb', 'sizeGb REAL');
 ensureColumn('plans', 'fileCount', 'fileCount INTEGER');
 ensureColumn('plans', 'description', 'description TEXT');
+ensureColumn('plans', 'imageUrl', 'imageUrl TEXT');
 ensureColumn('deposits', 'tid', 'tid TEXT');
 ensureColumn('deposits', 'groupPhone', 'groupPhone TEXT');
 
