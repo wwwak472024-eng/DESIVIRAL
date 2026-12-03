@@ -417,15 +417,33 @@ async function startServer() {
     res.sendFile(resolved);
   });
 
-  // Android Trusted Web Activity verification: drop PWABuilder's statement at DATA_DIR/assetlinks.json
-  // and the APK opens the site full-screen instead of showing a browser address bar.
+  // Android Trusted Web Activity verification, so the APK opens the site full-screen instead of
+  // showing a browser address bar. The shipped statement matches signing.keystore; a file at
+  // DATA_DIR/assetlinks.json overrides it (use that after rebuilding with a different key).
   app.get('/.well-known/assetlinks.json', (_req, res) => {
     const file = path.join(DATA_DIR, 'assetlinks.json');
-    if (!fs.existsSync(file)) {
-      res.status(404).json({ error: 'assetlinks.json not configured.' });
+    if (fs.existsSync(file)) {
+      res.type('application/json').set('Cache-Control', 'public, max-age=3600').send(fs.readFileSync(file, 'utf8'));
       return;
     }
-    res.type('application/json').set('Cache-Control', 'public, max-age=3600').send(fs.readFileSync(file, 'utf8'));
+    res.type('application/json').send(
+      JSON.stringify(
+        [
+          {
+            relation: ['delegate_permission/common.handle_all_urls'],
+            target: {
+              namespace: 'android_app',
+              package_name: 'app.railway.up.desiviral_production.twa',
+              sha256_cert_fingerprints: [
+                'E2:0D:7F:62:5E:CD:B7:5F:6D:2E:7E:65:C5:DD:EB:FB:D3:EB:71:76:DC:F0:08:27:51:D4:7E:C4:66:53:F7:88',
+              ],
+            },
+          },
+        ],
+        null,
+        2,
+      ),
+    );
   });
 
   // Serve private payment screenshots ONLY to authenticated Admin OR matching membershipToken
