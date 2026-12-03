@@ -108,7 +108,7 @@ export const HomePage: React.FC<Props> = ({
           {demo && (
             <article className="tile">
               <div className="art free">
-                <MessageCircle size={44} />
+                {demo.imageUrl ? <img src={demo.imageUrl} alt="" /> : <MessageCircle size={44} />}
               </div>
               <div className="nm">{demo.name}</div>
               <a className="go" href={demo.inviteLink} target="_blank" rel="noopener noreferrer">
