@@ -6,9 +6,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-# The npm lockfile pins the exact versions that were verified locally
+# The npm lockfile pins the exact versions verified locally; ci refuses to re-resolve them
 COPY package.json package-lock.json bun.lock ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build
