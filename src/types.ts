@@ -27,6 +27,8 @@ export interface PlanView {
   description: string | null;
   /** Cover image for a folder, shown on the Folders page. */
   imageUrl: string | null;
+  /** Extra shots opened when the customer taps the cover. */
+  imageUrls: string[];
   /** Only present for a pack this account already unlocked. */
   link?: string;
   unlocked?: boolean;
@@ -148,6 +150,8 @@ export interface GalleryItem {
   title: string;
   caption: string | null;
   imageUrl: string;
+  /** Extra photos/videos that open with the cover. */
+  mediaUrls: string[];
 }
 
 export interface AdminGalleryItem extends GalleryItem {

@@ -6,6 +6,7 @@ import {
   getPlan,
   getUserById,
   getWalletConfig,
+  parseUrlList,
   type DepositChannel,
   type DepositRow,
   type MembershipRow,
@@ -29,6 +30,8 @@ export interface PlanView {
   description: string | null;
   /** Cover image for a folder, shown on the Folders page. */
   imageUrl: string | null;
+  /** Extra shots of what the folder contains, opened from the cover. */
+  imageUrls: string[];
   /** Only sent to the account that already owns the pack. */
   link?: string;
   unlocked?: boolean;
@@ -49,6 +52,7 @@ export function planView(plan: PlanRow, unlocked: boolean, revealLink: boolean):
     fileCount: plan.fileCount,
     description: plan.description,
     imageUrl: plan.imageUrl,
+    imageUrls: parseUrlList(plan.imageUrls),
     unlocked,
   };
   if (unlocked && revealLink && plan.link) view.link = plan.link;

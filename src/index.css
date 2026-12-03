@@ -739,6 +739,46 @@ button.list-item {
   object-fit: cover;
 }
 
+/* Tapping the artwork opens every shot of the folder in the lightbox. */
+.gcard .art .coveropen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.gcard .art .phcount {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(5, 6, 7, 0.72);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.lbcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 720px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lbcaption b {
+  color: var(--ink);
+}
+
 .gcard .art .tag {
   z-index: 1;
 }
@@ -1124,6 +1164,7 @@ label.f {
 
 .gitem {
   display: block;
+  position: relative;
   padding: 0;
   font: inherit;
   color: inherit;
@@ -1142,6 +1183,34 @@ label.f {
   aspect-ratio: 4 / 3;
   object-fit: cover;
   background: var(--inset);
+}
+
+/* Titles are capped at two lines so the grid stays even however long the admin's title is. */
+.gitem .gtitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-clamp: 2;
+  overflow: hidden;
+  padding: 10px 12px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.gitem .gcount {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(5, 6, 7, 0.72);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
 }
 
 .lightbox {

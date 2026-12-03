@@ -60,6 +60,8 @@ export function GroupCard({
   cta,
   note,
   pill,
+  onCoverClick,
+  coverCount,
 }: {
   tag: string;
   kicker?: string;
@@ -74,6 +76,9 @@ export function GroupCard({
   cta: CardCta;
   note?: string;
   pill?: { tone: 'ok' | 'wait' | 'bad' | 'flat'; text: string };
+  /** Makes the cover open a larger viewer; the count badge shows how many shots are inside. */
+  onCoverClick?: () => void;
+  coverCount?: number;
 }) {
   const style = imageUrl ? { backgroundImage: `url(${imageUrl})` } : undefined;
   return (
@@ -86,6 +91,17 @@ export function GroupCard({
           <span className="logo">
             {imageUrl ? <img src={imageUrl} alt="" loading="lazy" /> : (initials ?? name.slice(0, 2).toUpperCase())}
           </span>
+        )}
+        {onCoverClick && (
+          <>
+            <button
+              type="button"
+              className="coveropen"
+              onClick={onCoverClick}
+              aria-label={`View ${name} photos`}
+            />
+            {coverCount !== undefined && coverCount > 1 && <span className="phcount">{coverCount}</span>}
+          </>
         )}
       </div>
       <div className="body">

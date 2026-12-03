@@ -56,6 +56,7 @@ import {
   MEDIA_DIR,
   normalizeLoosePhone,
   normalizePhone,
+  parseUrlList,
   SCREENSHOTS_DIR,
   setSetting,
   setWalletConfig,
@@ -140,23 +141,37 @@ const screenshotUpload = multer({
   },
 });
 
-const mediaUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, MEDIA_DIR),
-    filename: (_req, file, cb) => {
-      const ext = makeExtensionFromMime(file.mimetype);
-      cb(null, `media_${Date.now()}_${crypto.randomBytes(8).toString('hex')}${ext}`);
-    },
-  }),
-  limits: { fileSize: 30 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_MEDIA_MIME.has(file.mimetype)) {
-      cb(new Error('Unsupported file format. Upload JPG, PNG, WEBP, GIF, MP4, or WEBM.'));
-      return;
-    }
-    cb(null, true);
+const mediaStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, MEDIA_DIR),
+  filename: (_req, file, cb) => {
+    const ext = makeExtensionFromMime(file.mimetype);
+    cb(null, `media_${Date.now()}_${crypto.randomBytes(8).toString('hex')}${ext}`);
   },
 });
+
+const mediaFileFilter: NonNullable<multer.Options['fileFilter']> = (_req, file, cb) => {
+  if (!ALLOWED_MEDIA_MIME.has(file.mimetype)) {
+    cb(new Error('Unsupported file format. Upload JPG, PNG, WEBP, GIF, MP4, or WEBM.'));
+    return;
+  }
+  cb(null, true);
+};
+
+const mediaUpload = multer({
+  storage: mediaStorage,
+  limits: { fileSize: 30 * 1024 * 1024 },
+  fileFilter: mediaFileFilter,
+});
+
+// A gallery item is a small set: one cover (`image`) plus up to eight extra shots/videos (`extras`).
+const galleryUpload = multer({
+  storage: mediaStorage,
+  limits: { fileSize: 30 * 1024 * 1024 },
+  fileFilter: mediaFileFilter,
+}).fields([
+  { name: 'image', maxCount: 1 },
+  { name: 'extras', maxCount: 8 },
+]);
 
 function sanitizeHttpUrl(url: string): string {
   const trimmed = url.trim();
@@ -227,9 +242,15 @@ function publicPlans() {
   return listPlans(true).map((p) => planView(p, false, false));
 }
 
-/** Portfolio images only — the admin can park an item as inactive without deleting it. */
+/** Portfolio items only — the admin can park an item as inactive without deleting it. */
 function publicGallery() {
-  return listGallery(true).map((g) => ({ id: g.id, title: g.title, caption: g.caption, imageUrl: g.imageUrl }));
+  return listGallery(true).map((g) => ({
+    id: g.id,
+    title: g.title,
+    caption: g.caption,
+    imageUrl: g.imageUrl,
+    mediaUrls: parseUrlList(g.mediaUrls),
+  }));
 }
 
 function galleryView(g: GalleryRow) {
@@ -238,6 +259,7 @@ function galleryView(g: GalleryRow) {
     title: g.title,
     caption: g.caption,
     imageUrl: g.imageUrl,
+    mediaUrls: parseUrlList(g.mediaUrls),
     active: g.active === 1,
     sortOrder: g.sortOrder,
     createdAt: g.createdAt,
@@ -1012,6 +1034,7 @@ async function startServer() {
     }
     db.prepare('DELETE FROM plans WHERE id = ?').run(planId);
     if (existing.imageUrl) deleteMediaFile(existing.imageUrl);
+    for (const url of parseUrlList(existing.imageUrls)) deleteMediaFile(url);
     broadcastSseEvent('plans_updated', { planId });
     res.json({ ok: true, hidden: false });
   });
@@ -1029,37 +1052,54 @@ async function startServer() {
     }
   };
 
-  app.post('/api/admin/gallery', requireAdmin, mediaUpload.single('image'), (req, res) => {
+  function filesFor(req: express.Request, field: string): Express.Multer.File[] {
+    const bag = req.files as Record<string, Express.Multer.File[]> | undefined;
+    return bag?.[field] ?? [];
+  }
+
+  function mediaUrlFor(file: Express.Multer.File): string {
+    return `/api/media/${encodeURIComponent(file.filename)}`;
+  }
+
+  app.post('/api/admin/gallery', requireAdmin, galleryUpload, (req, res) => {
     const title = String(req.body?.title || '').trim().slice(0, 80);
     const caption = String(req.body?.caption || '').trim().slice(0, 240) || null;
     const active = String(req.body?.active ?? '1') === '0' ? 0 : 1;
     const sortOrder = Math.max(0, Math.round(Number(req.body?.sortOrder) || 0));
+    const cover = filesFor(req, 'image')[0];
+    const extras = filesFor(req, 'extras');
 
+    const discard = () => {
+      if (cover) deleteMediaFile(cover.filename);
+      for (const f of extras) deleteMediaFile(f.filename);
+    };
     if (!title) {
-      if (req.file) deleteMediaFile(req.file.filename);
+      discard();
       res.status(400).json({ error: 'Give the image a title.' });
       return;
     }
-    if (!req.file) {
+    if (!cover) {
+      discard();
       res.status(400).json({ error: 'Choose an image to upload.' });
       return;
     }
 
     const now = Date.now();
-    const imageUrl = `/api/media/${encodeURIComponent(req.file.filename)}`;
+    const imageUrl = mediaUrlFor(cover);
     const info = db
-      .prepare('INSERT INTO gallery_items (title, caption, imageUrl, active, sortOrder, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(title, caption, imageUrl, active, sortOrder, now, now);
+      .prepare(
+        'INSERT INTO gallery_items (title, caption, imageUrl, mediaUrls, active, sortOrder, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(title, caption, imageUrl, extras.length ? JSON.stringify(extras.map(mediaUrlFor)) : null, active, sortOrder, now, now);
     const created = getGallery(Number(info.lastInsertRowid))!;
     broadcastSseEvent('gallery_updated', { itemId: created.id });
     res.status(201).json({ item: galleryView(created) });
   });
 
-  app.put('/api/admin/gallery/:id', requireAdmin, mediaUpload.single('image'), (req, res) => {
+  app.put('/api/admin/gallery/:id', requireAdmin, galleryUpload, (req, res) => {
     const itemId = Number(req.params.id);
     const existing = getGallery(itemId);
     if (!existing) {
-      if (req.file) deleteMediaFile(req.file.filename);
       res.status(404).json({ error: 'Gallery image not found.' });
       return;
     }
@@ -1070,15 +1110,52 @@ async function startServer() {
     const active = req.body?.active === undefined ? existing.active : String(req.body.active) === '0' ? 0 : 1;
     const sortOrder =
       req.body?.sortOrder === undefined ? existing.sortOrder : Math.max(0, Math.round(Number(req.body.sortOrder) || 0));
-    const imageUrl = req.file ? `/api/media/${encodeURIComponent(req.file.filename)}` : existing.imageUrl;
+    const cover = filesFor(req, 'image')[0];
+    const extras = filesFor(req, 'extras');
+    const imageUrl = cover ? mediaUrlFor(cover) : existing.imageUrl;
+    const mediaUrls = [...parseUrlList(existing.mediaUrls), ...extras.map(mediaUrlFor)];
 
-    db.prepare('UPDATE gallery_items SET title = ?, caption = ?, imageUrl = ?, active = ?, sortOrder = ?, updatedAt = ? WHERE id = ?')
-      .run(title, caption, imageUrl, active, sortOrder, Date.now(), itemId);
-    if (req.file && imageUrl !== existing.imageUrl) deleteMediaFile(existing.imageUrl);
+    db.prepare(
+      'UPDATE gallery_items SET title = ?, caption = ?, imageUrl = ?, mediaUrls = ?, active = ?, sortOrder = ?, updatedAt = ? WHERE id = ?'
+    ).run(
+      title,
+      caption,
+      imageUrl,
+      mediaUrls.length ? JSON.stringify(mediaUrls) : null,
+      active,
+      sortOrder,
+      Date.now(),
+      itemId
+    );
+    if (cover) deleteMediaFile(existing.imageUrl);
 
     const updated = getGallery(itemId)!;
     broadcastSseEvent('gallery_updated', { itemId });
     res.json({ item: galleryView(updated) });
+  });
+
+  app.delete('/api/admin/gallery/:id/media', requireAdmin, (req, res) => {
+    const itemId = Number(req.params.id);
+    const existing = getGallery(itemId);
+    if (!existing) {
+      res.status(404).json({ error: 'Gallery image not found.' });
+      return;
+    }
+    const url = String(req.body?.url || '');
+    const mediaUrls = parseUrlList(existing.mediaUrls);
+    if (!mediaUrls.includes(url)) {
+      res.status(404).json({ error: 'That photo is not part of this item.' });
+      return;
+    }
+    const next = mediaUrls.filter((u) => u !== url);
+    db.prepare('UPDATE gallery_items SET mediaUrls = ?, updatedAt = ? WHERE id = ?').run(
+      next.length ? JSON.stringify(next) : null,
+      Date.now(),
+      itemId
+    );
+    deleteMediaFile(url);
+    broadcastSseEvent('gallery_updated', { itemId });
+    res.json({ item: galleryView(getGallery(itemId)!) });
   });
 
   app.delete('/api/admin/gallery/:id', requireAdmin, (req, res) => {
@@ -1090,6 +1167,7 @@ async function startServer() {
     }
     db.prepare('DELETE FROM gallery_items WHERE id = ?').run(itemId);
     deleteMediaFile(existing.imageUrl);
+    for (const url of parseUrlList(existing.mediaUrls)) deleteMediaFile(url);
     broadcastSseEvent('gallery_updated', { itemId });
     res.json({ ok: true });
   });
@@ -1123,6 +1201,50 @@ async function startServer() {
     }
     db.prepare('UPDATE plans SET imageUrl = NULL, updatedAt = ? WHERE id = ?').run(Date.now(), planId);
     if (existing.imageUrl) deleteMediaFile(existing.imageUrl);
+    broadcastSseEvent('plans_updated', { planId });
+    res.json({ plan: planView(getPlan(planId)!, true, true) });
+  });
+
+  // Extra shots of a folder: what the customer sees when tapping the cover.
+  app.post('/api/admin/plans/:id/images', requireAdmin, mediaUpload.array('images', 8), (req, res) => {
+    const planId = Number(req.params.id);
+    const existing = getPlan(planId);
+    if (!existing) {
+      for (const f of (req.files as Express.Multer.File[] | undefined) ?? []) deleteMediaFile(f.filename);
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (!files.length) {
+      res.status(400).json({ error: 'Choose at least one image to upload.' });
+      return;
+    }
+    const next = [...parseUrlList(existing.imageUrls), ...files.map((f) => `/api/media/${encodeURIComponent(f.filename)}`)].slice(0, 12);
+    db.prepare('UPDATE plans SET imageUrls = ?, updatedAt = ? WHERE id = ?').run(JSON.stringify(next), Date.now(), planId);
+    broadcastSseEvent('plans_updated', { planId });
+    res.json({ plan: planView(getPlan(planId)!, true, true) });
+  });
+
+  app.delete('/api/admin/plans/:id/images', requireAdmin, (req, res) => {
+    const planId = Number(req.params.id);
+    const existing = getPlan(planId);
+    if (!existing) {
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
+    const url = String(req.body?.url || '');
+    const urls = parseUrlList(existing.imageUrls);
+    if (!urls.includes(url)) {
+      res.status(404).json({ error: 'That image is not part of this folder.' });
+      return;
+    }
+    const next = urls.filter((u) => u !== url);
+    db.prepare('UPDATE plans SET imageUrls = ?, updatedAt = ? WHERE id = ?').run(
+      next.length ? JSON.stringify(next) : null,
+      Date.now(),
+      planId
+    );
+    deleteMediaFile(url);
     broadcastSseEvent('plans_updated', { planId });
     res.json({ plan: planView(getPlan(planId)!, true, true) });
   });

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { GroupCard, SectionHead, money } from '../components/ui.tsx';
+import { Lightbox } from '../components/Lightbox.tsx';
 import { describePass, formatCountdown, type Route } from '../lib/state.ts';
 import type { MemberSnapshot, PlanView, PublicConfigResponse, WalletSnapshot } from '../types.ts';
 
@@ -28,6 +29,7 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
   const folders = plans.filter((p) => p.kind === 'pack');
   const pass = describePass(membership, config, signedIn, now);
   const walletPkr = wallet?.walletPkr ?? 0;
+  const [viewing, setViewing] = useState<{ title: string; media: string[] } | null>(null);
 
   return (
     <div className="page">
@@ -65,6 +67,7 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
       ) : (
         folders.map((plan) => {
           const short = walletPkr < plan.pricePkr;
+          const images = plan.imageUrl ? [plan.imageUrl, ...(plan.imageUrls ?? [])] : [];
           return (
             <GroupCard
               key={plan.id}
@@ -80,6 +83,8 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
               }
               stats={folderSpec(plan)}
               cover={plan.imageUrl}
+              onCoverClick={images.length ? () => setViewing({ title: plan.name, media: images }) : undefined}
+              coverCount={images.length}
               pill={plan.unlocked ? { tone: 'ok', text: 'Unlocked' } : undefined}
               initials={plan.name.slice(0, 2).toUpperCase()}
               cta={
@@ -103,6 +108,8 @@ export const FoldersPage: React.FC<Props> = ({ config, membership, wallet, signe
           ? 'No account needed to pay — deposit with your WhatsApp number, then create the account and the folder is on it.'
           : 'Folders do not expire — your purchases stay in this tab for as long as your account exists.'}
       </p>
+
+      {viewing && <Lightbox media={viewing.media} title={viewing.title} onClose={() => setViewing(null)} />}
     </div>
   );
 };

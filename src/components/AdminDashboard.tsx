@@ -62,6 +62,7 @@ const EMPTY_PLAN: PlanDraft = {
   fileCount: '',
   description: '',
   imageUrl: '',
+  imageUrls: [],
   tag: '',
   blurb: '',
   active: true,
@@ -80,6 +81,8 @@ interface PlanDraft {
   description: string;
   /** Cover image already saved on the server, shown when editing an existing folder. */
   imageUrl: string;
+  /** Extra shots already saved, opened from the cover on the Folders page. */
+  imageUrls: string[];
   tag: string;
   blurb: string;
   active: boolean;
@@ -174,6 +177,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
   const [planDraft, setPlanDraft] = useState<PlanDraft>(EMPTY_PLAN);
   const [planBusy, setPlanBusy] = useState(false);
   const [planImageFile, setPlanImageFile] = useState<File | null>(null);
+  const [planExtraFiles, setPlanExtraFiles] = useState<File[]>([]);
   const [planImagePreview, setPlanImagePreview] = useState<string | null>(null);
   const [channelDraft, setChannelDraft] = useState<AdminDepositChannel[]>([]);
   const [currencyDraft, setCurrencyDraft] = useState('Rs');
@@ -225,6 +229,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
   const [galleryTitle, setGalleryTitle] = useState('');
   const [galleryCaption, setGalleryCaption] = useState('');
   const [galleryFile, setGalleryFile] = useState<File | null>(null);
+  const [galleryExtras, setGalleryExtras] = useState<File[]>([]);
   const [galleryBusy, setGalleryBusy] = useState(false);
   const [galleryPreview, setGalleryPreview] = useState<string | null>(null);
 
@@ -685,11 +690,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       fileCount: p.fileCount ? String(p.fileCount) : '',
       description: p.description ?? '',
       imageUrl: p.imageUrl ?? '',
+      imageUrls: p.imageUrls ?? [],
       tag: p.tag ?? '',
       blurb: p.blurb ?? '',
       active: p.active,
     });
     setPlanImageFile(null);
+    setPlanExtraFiles([]);
   };
 
   const handleSavePlan = async () => {
@@ -727,10 +734,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'The folder was saved, but its image was not.');
       }
+      if (planExtraFiles.length && planId) {
+        const form = new FormData();
+        for (const file of planExtraFiles) form.append('images', file);
+        const res = await fetch(`/api/admin/plans/${planId}/images`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'The folder was saved, but its extra images were not.');
+      }
       await fetchDashboard(adminToken);
       onDataChanged();
       setPlanDraft(EMPTY_PLAN);
       setPlanImageFile(null);
+      setPlanExtraFiles([]);
       showNotice('ok', planDraft.id === null ? (planDraft.kind === 'pack' ? 'Folder added.' : 'Duration added.') : 'Plan updated.');
     } catch (err: unknown) {
       showNotice('err', err instanceof Error ? err.message : 'Could not save the plan.');
@@ -753,6 +772,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       showNotice('err', err instanceof Error ? err.message : 'Could not remove the image.');
     } finally {
       setPlanBusy(false);
+    }
+  };
+
+  const handleRemovePlanExtra = async (url: string) => {
+    if (!adminToken || planDraft.id === null) return;
+    try {
+      await adminJson(`/api/admin/plans/${planDraft.id}/images`, 'DELETE', { url });
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      setPlanDraft((prev) => ({ ...prev, imageUrls: prev.imageUrls.filter((u) => u !== url) }));
+      showNotice('ok', 'Folder photo removed.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not remove the photo.');
     }
   };
 
@@ -895,6 +927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
     setGalleryTitle('');
     setGalleryCaption('');
     setGalleryFile(null);
+    setGalleryExtras([]);
   };
 
   const handleSaveGallery = async () => {
@@ -913,6 +946,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       form.append('title', galleryTitle.trim());
       form.append('caption', galleryCaption.trim());
       if (galleryFile) form.append('image', galleryFile);
+      for (const extra of galleryExtras) form.append('extras', extra);
       const res = await fetch(editingGalleryId ? `/api/admin/gallery/${editingGalleryId}` : '/api/admin/gallery', {
         method: editingGalleryId ? 'PUT' : 'POST',
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -928,6 +962,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
       showNotice('err', err instanceof Error ? err.message : 'Gallery save failed.');
     } finally {
       setGalleryBusy(false);
+    }
+  };
+
+  const handleRemoveGalleryMedia = async (itemId: number, url: string) => {
+    if (!adminToken) return;
+    try {
+      await adminJson(`/api/admin/gallery/${itemId}/media`, 'DELETE', { url });
+      await fetchDashboard(adminToken);
+      onDataChanged();
+      showNotice('ok', 'Photo removed.');
+    } catch (err: unknown) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not remove the photo.');
     }
   };
 
@@ -2204,6 +2250,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                             The image uploads with the folder. Landscape, about 1200×800, looks best.
                           </p>
                         </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs text-zinc-400">
+                            More images (optional — customers see these when they tap the cover)
+                          </label>
+                          <label className="mt-1 flex min-h-[48px] cursor-pointer items-center gap-2 rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-3.5 text-xs text-zinc-400 hover:bg-white/[0.07]">
+                            <Upload className="h-3.5 w-3.5" />
+                            {planExtraFiles.length ? `${planExtraFiles.length} selected` : 'Choose up to 8 images'}
+                            <input
+                              type="file"
+                              accept="image/*,video/*"
+                              multiple
+                              className="sr-only"
+                              onChange={(e) => {
+                                const picked = Array.from(e.target.files ?? []);
+                                setPlanExtraFiles((prev) => [...prev, ...picked].slice(0, 8));
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {planExtraFiles.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {planExtraFiles.map((f, i) => (
+                                <span
+                                  key={`${f.name}-${i}-${f.size}`}
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-300"
+                                >
+                                  <span className="max-w-[160px] truncate">{f.name}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${f.name}`}
+                                    onClick={() => setPlanExtraFiles((prev) => prev.filter((_, j) => j !== i))}
+                                    className="text-zinc-500 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {planDraft.id !== null && planDraft.imageUrls.length > 0 && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {planDraft.imageUrls.map((url) => (
+                                <div key={url} className="relative">
+                                  <img src={url} alt="" className="h-16 w-16 rounded-lg border border-white/10 object-cover" />
+                                  <button
+                                    type="button"
+                                    aria-label="Remove this folder photo"
+                                    onClick={() => void handleRemovePlanExtra(url)}
+                                    className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-[#0B0C0E] text-zinc-300 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </>
                     )}
                     <div>
@@ -2257,6 +2360,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                           onClick={() => {
                             setPlanDraft(EMPTY_PLAN);
                             setPlanImageFile(null);
+                            setPlanExtraFiles([]);
                           }}
                           className="inline-flex min-h-[44px] items-center rounded-xl border border-white/10 bg-white/5 px-4 text-xs font-bold text-zinc-300 hover:bg-white/10 cursor-pointer"
                         >
@@ -2715,13 +2819,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                       <span className="truncate">{galleryFile ? galleryFile.name : 'Choose a JPG or PNG'}</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/*,video/*"
                         className="sr-only"
                         onChange={(e) => setGalleryFile(e.target.files?.[0] ?? null)}
                       />
                     </label>
                   </div>
                 </div>
+
+                <div className="mt-4">
+                  <label className="block text-xs text-zinc-400">
+                    More photos / videos (optional — they open when a customer taps the cover)
+                  </label>
+                  <label className="mt-1 flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-[#0B0C0E] px-3 text-xs text-zinc-300 hover:border-lime-400/50">
+                    <Upload className="h-3.5 w-3.5" />
+                    {galleryExtras.length ? `${galleryExtras.length} selected` : 'Choose up to 8 files'}
+                    <input
+                      type="file"
+                      accept="image/*,video/*"
+                      multiple
+                      className="sr-only"
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files ?? []);
+                        setGalleryExtras((prev) => [...prev, ...picked].slice(0, 8));
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {galleryExtras.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {galleryExtras.map((f, i) => (
+                        <span
+                          key={`${f.name}-${i}-${f.size}`}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-300"
+                        >
+                          <span className="max-w-[160px] truncate">{f.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${f.name}`}
+                            onClick={() => setGalleryExtras((prev) => prev.filter((_, j) => j !== i))}
+                            className="text-zinc-500 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {editingGalleryId && (() => {
+                  const item = gallery.find((g) => g.id === editingGalleryId);
+                  return item && item.mediaUrls.length > 0 ? (
+                    <div className="mt-4">
+                      <p className="text-xs text-zinc-400">Saved extra media</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {item.mediaUrls.map((url) => (
+                          <div key={url} className="relative">
+                            <img src={url} alt="" className="h-16 w-16 rounded-lg border border-white/10 object-cover" />
+                            <button
+                              type="button"
+                              aria-label="Remove this photo"
+                              onClick={() => void handleRemoveGalleryMedia(item.id, url)}
+                              className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-[#0B0C0E] text-zinc-300 hover:text-white cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null;
+                })()}
 
                 {galleryPreview && (
                   <img
@@ -2769,7 +2938,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-white truncate">{g.title}</p>
-                          <p className="text-xs text-zinc-400 truncate">{g.caption || (g.active ? 'Visible to customers' : 'Hidden')}</p>
+                          <p className="text-xs text-zinc-400 truncate">
+                            {g.mediaUrls.length > 0 ? `${g.mediaUrls.length + 1} items · ` : ''}
+                            {g.caption || (g.active ? 'Visible to customers' : 'Hidden')}
+                          </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button
@@ -2788,6 +2960,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onDataChanged })
                               setGalleryTitle(g.title);
                               setGalleryCaption(g.caption || '');
                               setGalleryFile(null);
+                              setGalleryExtras([]);
                             }}
                             className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:text-white cursor-pointer"
                           >

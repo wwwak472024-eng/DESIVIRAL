@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import React, { useState } from 'react';
 import { EmptyState, SectionHead } from '../components/ui.tsx';
+import { isVideo, Lightbox } from '../components/Lightbox.tsx';
 import type { Route } from '../lib/state.ts';
 import type { GalleryItem } from '../types.ts';
 
@@ -9,29 +9,11 @@ interface Props {
   onNavigate: (route: Route) => void;
 }
 
-/** The admin uploader accepts video as well as images, and the stored URL keeps its extension. */
-const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|ogg|3gp)([?#]|$)/i;
-const isVideo = (url: string) => VIDEO_EXT.test(url);
+/** Every media of an item, cover first — what the lightbox pages through. */
+const mediaOf = (item: GalleryItem) => [item.imageUrl, ...(item.mediaUrls ?? [])];
 
 export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
-
-  const close = useCallback(() => setOpenIndex(null), []);
-  const step = useCallback(
-    (delta: number) => setOpenIndex((i) => (i === null ? i : (i + delta + items.length) % items.length)),
-    [items.length]
-  );
-
-  useEffect(() => {
-    if (openIndex === null || items.length < 2) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-      if (e.key === 'ArrowRight') step(1);
-      if (e.key === 'ArrowLeft') step(-1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [openIndex, items.length, close, step]);
 
   const active = openIndex === null ? null : items[openIndex];
 
@@ -41,7 +23,7 @@ export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
         <div className="lbl">Portfolio</div>
         <div className="big">{items.length ? `${items.length} work${items.length === 1 ? '' : 's'}` : 'Work samples'}</div>
         <p style={{ fontSize: 12, opacity: 0.92, marginTop: 10 }}>
-          A look at what members get inside — tap any image or video to open it full screen.
+          Tap a work to open it — many have several photos and videos inside.
         </p>
       </div>
 
@@ -59,57 +41,31 @@ export const GalleryPage: React.FC<Props> = ({ items, onNavigate }) => {
         />
       ) : (
         <div className="gallery">
-          {items.map((g, i) => (
-            <button key={g.id} type="button" className="gitem" onClick={() => setOpenIndex(i)} aria-label={`Open work ${i + 1}`}>
-              {isVideo(g.imageUrl) ? (
-                <video src={g.imageUrl} muted playsInline preload="metadata" />
-              ) : (
-                <img src={g.imageUrl} alt={g.title} loading="lazy" />
-              )}
-            </button>
-          ))}
+          {items.map((g, i) => {
+            const media = mediaOf(g);
+            return (
+              <button
+                key={g.id}
+                type="button"
+                className="gitem"
+                onClick={() => setOpenIndex(i)}
+                aria-label={`Open ${g.title}${media.length > 1 ? `, ${media.length} items` : ''}`}
+              >
+                {isVideo(g.imageUrl) ? (
+                  <video src={g.imageUrl} muted playsInline preload="metadata" />
+                ) : (
+                  <img src={g.imageUrl} alt="" loading="lazy" />
+                )}
+                {media.length > 1 && <span className="gcount">{media.length}</span>}
+                {g.title && <span className="gtitle">{g.title}</span>}
+              </button>
+            );
+          })}
         </div>
       )}
 
       {active && (
-        <div className="lightbox" role="dialog" aria-label={active.title} onClick={close}>
-          <button type="button" className="lbx close" aria-label="Close" onClick={close}>
-            <X size={18} />
-          </button>
-          {items.length > 1 && (
-            <>
-              <button
-                type="button"
-                className="lbx prev"
-                aria-label="Previous"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  step(-1);
-                }}
-              >
-                <ChevronLeft size={22} />
-              </button>
-              <button
-                type="button"
-                className="lbx next"
-                aria-label="Next"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  step(1);
-                }}
-              >
-                <ChevronRight size={22} />
-              </button>
-            </>
-          )}
-          <div className="lbxbody" onClick={(e) => e.stopPropagation()}>
-            {isVideo(active.imageUrl) ? (
-              <video src={active.imageUrl} controls autoPlay playsInline />
-            ) : (
-              <img src={active.imageUrl} alt={active.title} />
-            )}
-          </div>
-        </div>
+        <Lightbox media={mediaOf(active)} title={active.title} onClose={() => setOpenIndex(null)} />
       )}
     </div>
   );

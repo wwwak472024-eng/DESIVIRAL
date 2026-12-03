@@ -94,12 +94,13 @@ export interface PostRow {
   updatedAt: number;
 }
 
-/** One portfolio image shown in the customer Gallery tab. */
+/** One portfolio item shown in the customer Gallery tab; `mediaUrls` holds the extra shots. */
 export interface GalleryRow {
   id: number;
   title: string;
   caption: string | null;
   imageUrl: string;
+  mediaUrls: string | null;
   active: number;
   sortOrder: number;
   createdAt: number;
@@ -121,6 +122,7 @@ export interface PlanRow {
   fileCount: number | null;
   description: string | null;
   imageUrl: string | null;
+  imageUrls: string | null;
   pricePkr: number;
   active: number;
   sortOrder: number;
@@ -310,6 +312,7 @@ db.exec(`
     title TEXT NOT NULL,
     caption TEXT,
     imageUrl TEXT NOT NULL,
+    mediaUrls TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     sortOrder INTEGER NOT NULL DEFAULT 0,
     createdAt INTEGER NOT NULL,
@@ -349,6 +352,7 @@ db.exec(`
     fileCount INTEGER,
     description TEXT,
     imageUrl TEXT,
+    imageUrls TEXT,
     pricePkr INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
     sortOrder INTEGER NOT NULL DEFAULT 0,
@@ -420,6 +424,8 @@ ensureColumn('plans', 'sizeGb', 'sizeGb REAL');
 ensureColumn('plans', 'fileCount', 'fileCount INTEGER');
 ensureColumn('plans', 'description', 'description TEXT');
 ensureColumn('plans', 'imageUrl', 'imageUrl TEXT');
+ensureColumn('plans', 'imageUrls', 'imageUrls TEXT');
+ensureColumn('gallery_items', 'mediaUrls', 'mediaUrls TEXT');
 ensureColumn('deposits', 'tid', 'tid TEXT');
 ensureColumn('deposits', 'groupPhone', 'groupPhone TEXT');
 
@@ -484,6 +490,17 @@ export function getMembershipByUserId(userId: number): MembershipRow | undefined
   return db
     .prepare('SELECT * FROM memberships WHERE userId = ? ORDER BY updatedAt DESC LIMIT 1')
     .get(userId) as MembershipRow | undefined;
+}
+
+/** Stored as a JSON array of /api/media URLs; rows written before the column existed read as empty. */
+export function parseUrlList(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((u): u is string => typeof u === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export function getSetting<T>(key: string): T | null {
