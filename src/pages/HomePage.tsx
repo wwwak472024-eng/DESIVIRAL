@@ -54,7 +54,8 @@ export const HomePage: React.FC<Props> = ({
 
   return (
     <div className="pageflush">
-      <div className="pagebody" style={{ padding: '16px 16px 8px' }}>
+      {/* padding-bottom stays in CSS so the fixed .cta overlay can't cover the last card */}
+      <div className="pagebody" style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16 }}>
         {premium?.isDown && (
           <div className="alert">
             <b>{premium.name} is temporarily down</b>

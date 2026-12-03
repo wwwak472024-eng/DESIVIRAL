@@ -938,8 +938,9 @@ button.list-item {
   backdrop-filter: blur(10px);
 }
 
+/* The fixed .cta bar is ~101px tall and sits directly above the tab bar, so both must be reserved. */
 .pageflush .pagebody {
-  padding-bottom: calc(var(--tabbar-h, 62px) + 96px);
+  padding-bottom: calc(var(--tabbar-h, 62px) + 116px);
 }
 
 .segmented {
